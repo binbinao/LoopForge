@@ -574,6 +574,9 @@ func (h *agentToolGateway) workspaceSandboxIDsMatch(a, b string) bool {
 	if a == b {
 		return true
 	}
+	if repo.IsBuiltInSandboxTemplateID(a) && repo.IsBuiltInSandboxTemplateID(b) {
+		return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+	}
 	for _, id := range []string{a, b} {
 		if reserved, err := h.repo.IsReservedSandboxID(id); err != nil || !reserved {
 			return false

@@ -46,8 +46,13 @@ func TestDefaultSandboxWithoutSeedDoesNotWriteRows(t *testing.T) {
 		t.Fatalf("missing shared default: %+v, found=%v", profile, ok)
 	}
 	profiles := s.Sandboxes()
-	if len(profiles) != 1 || !reflect.DeepEqual(profiles[0], profile) {
+	if len(profiles) != 1+len(BuiltInSandboxTemplates()) || !reflect.DeepEqual(profiles[0], profile) {
 		t.Fatalf("list and lookup disagree: %+v / %+v", profiles, profile)
+	}
+	for i, template := range BuiltInSandboxTemplates() {
+		if !reflect.DeepEqual(profiles[i+1], template) {
+			t.Fatalf("built-in template %s missing from list: %+v", template.ID, profiles[i+1])
+		}
 	}
 	var count int64
 	if err := s.DB.Table("sandboxes").Count(&count).Error; err != nil || count != 0 {
@@ -114,6 +119,58 @@ func TestDefaultSandboxDoesNotMaskCorruptConfigurationOrDatabaseFailure(t *testi
 	}
 	if profiles := s.Sandboxes(); len(profiles) != 0 {
 		t.Fatalf("database failure reported available sandboxes: %+v", profiles)
+	}
+	if _, ok := s.Sandbox(GenericGoSandboxID); ok {
+		t.Fatal("database failure must not serve a built-in template as available")
+	}
+}
+
+func TestBuiltInSandboxTemplatesAreReadOnlyAndCopyable(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	for _, id := range []string{GenericGoSandboxID, GenericRustSandboxID, GenericPythonSandboxID} {
+		template, ok := s.Sandbox(id)
+		if !ok || template.ID != id || !template.Shared || template.ProjectID != "platform" || template.Dockerfile == nil || template.Dockerfile.Content == "" {
+			t.Fatalf("template %s is not usable: %+v ok=%v", id, template, ok)
+		}
+		alias, ok := s.Sandbox(strings.ToUpper(id))
+		if !ok || alias.ID != id {
+			t.Fatalf("template %s did not resolve case-insensitively: %+v ok=%v", id, alias, ok)
+		}
+		if err := s.PutSandbox(template); err == nil || !strings.Contains(err.Error(), "只读") {
+			t.Fatalf("template %s accepted an edit: %v", id, err)
+		}
+		if err := s.DeleteSandbox(id); err == nil || !strings.Contains(err.Error(), "只读") {
+			t.Fatalf("template %s accepted deletion: %v", id, err)
+		}
+	}
+	dockerfiles, err := s.SandboxDockerfiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contents []string
+	for _, dockerfile := range dockerfiles {
+		contents = append(contents, dockerfile.Content)
+	}
+	joined := strings.Join(contents, "\n")
+	for _, base := range []string{"golang:1.26-bookworm", "rust:1-bookworm", "python:3.13-slim-bookworm"} {
+		if !strings.Contains(joined, base) {
+			t.Fatalf("sandbox image reclamation does not retain %s", base)
+		}
+	}
+
+	template, _ := s.Sandbox(GenericGoSandboxID)
+	copied := template
+	copied.ID, copied.Name, copied.ProjectID, copied.Shared = "my-go", "My Go", "proj", false
+	if err := s.PutSandbox(copied); err != nil {
+		t.Fatal(err)
+	}
+	stored, ok := s.Sandbox("my-go")
+	if !ok || stored.ProjectID != "proj" || stored.Dockerfile == nil || stored.Dockerfile.Content != template.Dockerfile.Content {
+		t.Fatalf("project copy of template did not persist: %+v ok=%v", stored, ok)
 	}
 }
 

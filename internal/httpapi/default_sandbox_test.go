@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -89,13 +90,19 @@ func TestDefaultSandboxWithoutCatalogRowsSupportsSOPCreation(t *testing.T) {
 	var catalog struct {
 		Sandboxes []domain.SandboxProfile `json:"sandboxes"`
 	}
-	if bootstrap.Code != http.StatusOK || json.Unmarshal(bootstrap.Body.Bytes(), &catalog) != nil || len(catalog.Sandboxes) != 1 || catalog.Sandboxes[0].ID != repo.GenericDockerSandboxID {
-		t.Fatalf("bootstrap does not expose the default: %d %s", bootstrap.Code, bootstrap.Body.String())
+	wantIDs := []string{repo.GenericDockerSandboxID, repo.GenericGoSandboxID, repo.GenericRustSandboxID, repo.GenericPythonSandboxID}
+	if bootstrap.Code != http.StatusOK || json.Unmarshal(bootstrap.Body.Bytes(), &catalog) != nil || len(catalog.Sandboxes) != len(wantIDs) {
+		t.Fatalf("bootstrap does not expose the default and templates: %d %s", bootstrap.Code, bootstrap.Body.String())
+	}
+	for i, id := range wantIDs {
+		if catalog.Sandboxes[i].ID != id {
+			t.Fatalf("bootstrap sandbox %d = %s, want %s", i, catalog.Sandboxes[i].ID, id)
+		}
 	}
 	listed := cvBRequest(t, f, http.MethodGet, "/api/sandboxes?projectId="+projectID, nil, true)
 	var profiles []domain.SandboxProfile
-	if listed.Code != http.StatusOK || json.Unmarshal(listed.Body.Bytes(), &profiles) != nil || len(profiles) != 1 || profiles[0].ID != repo.GenericDockerSandboxID {
-		t.Fatalf("project cannot select the default: %d %s", listed.Code, listed.Body.String())
+	if listed.Code != http.StatusOK || json.Unmarshal(listed.Body.Bytes(), &profiles) != nil || len(profiles) != len(wantIDs) || profiles[0].ID != repo.GenericDockerSandboxID {
+		t.Fatalf("project cannot select the default and templates: %d %s", listed.Code, listed.Body.String())
 	}
 	created := cvBRequest(t, f, http.MethodPut, "/api/workflows", map[string]any{
 		"id": "builtin-default-sop", "name": "Blank LOOP", "projectId": projectID,
@@ -107,6 +114,53 @@ func TestDefaultSandboxWithoutCatalogRowsSupportsSOPCreation(t *testing.T) {
 	var count int64
 	if err := f.s.DB.Table("sandboxes").Count(&count).Error; err != nil || count != 0 {
 		t.Fatalf("API requests seeded rows: rows=%d err=%v", count, err)
+	}
+}
+
+func TestBuiltInSandboxTemplatesAreReadOnlyAndCopyableOverHTTP(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	const projectID = "sandbox-template-project"
+	if err := f.s.PutProject(domain.Project{ID: projectID, Name: "Sandbox template", OwnerID: f.user.ID}); err != nil {
+		t.Fatal(err)
+	}
+	template, ok := f.s.Sandbox(repo.GenericPythonSandboxID)
+	if !ok {
+		t.Fatal("built-in Python template missing")
+	}
+	saved := cvBRequest(t, f, http.MethodPut, "/api/sandboxes", template, true)
+	if saved.Code != http.StatusConflict || !strings.Contains(saved.Body.String(), "只读") {
+		t.Fatalf("template edit = %d %s", saved.Code, saved.Body.String())
+	}
+	if saved := cvBRequest(t, f, http.MethodPut, "/api/sandboxes", map[string]any{"id": strings.ToUpper(repo.GenericPythonSandboxID), "name": "alias"}, true); saved.Code != http.StatusConflict {
+		t.Fatalf("case-variant template edit = %d %s", saved.Code, saved.Body.String())
+	}
+	deleted := cvBRequest(t, f, http.MethodDelete, "/api/sandboxes?id="+repo.GenericPythonSandboxID, nil, true)
+	if deleted.Code != http.StatusConflict || !strings.Contains(deleted.Body.String(), "只读") {
+		t.Fatalf("template delete = %d %s", deleted.Code, deleted.Body.String())
+	}
+
+	copyProfile := template
+	copyProfile.ID, copyProfile.Name, copyProfile.ProjectID, copyProfile.Shared = "project-python", "Project Python", projectID, false
+	copied := cvBRequest(t, f, http.MethodPut, "/api/sandboxes", copyProfile, true)
+	if copied.Code != http.StatusOK {
+		t.Fatalf("template copy = %d %s", copied.Code, copied.Body.String())
+	}
+	listed := cvBRequest(t, f, http.MethodGet, "/api/sandboxes?projectId="+projectID, nil, true)
+	var profiles []domain.SandboxProfile
+	if listed.Code != http.StatusOK || json.Unmarshal(listed.Body.Bytes(), &profiles) != nil {
+		t.Fatalf("list copied sandbox = %d %s", listed.Code, listed.Body.String())
+	}
+	found := false
+	for _, profile := range profiles {
+		if profile.ID == "project-python" && profile.ProjectID == projectID && profile.Dockerfile != nil && profile.Dockerfile.Content == template.Dockerfile.Content {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("project copy missing from catalog: %+v", profiles)
+	}
+	if deleted := cvBRequest(t, f, http.MethodDelete, "/api/sandboxes?id=project-python", nil, true); deleted.Code != http.StatusNoContent {
+		t.Fatalf("copied sandbox delete = %d %s", deleted.Code, deleted.Body.String())
 	}
 }
 

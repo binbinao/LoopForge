@@ -964,9 +964,15 @@ func (h *catalogHandlers) deleteCatalogAsset(c *gin.Context, kind, notFound stri
 		c.JSON(http.StatusNotFound, map[string]string{"error": notFound})
 		return
 	}
-	if kind == "沙箱" && (strings.EqualFold(id, "local") || strings.EqualFold(id, repo.GenericDockerSandboxID)) {
-		c.JSON(http.StatusConflict, map[string]string{"error": fmt.Sprintf(lang.Text("内置沙箱 %s 不能删除", "Built-in sandbox %s cannot be deleted."), id)})
-		return
+	if kind == "沙箱" {
+		if strings.EqualFold(id, "local") || strings.EqualFold(id, repo.GenericDockerSandboxID) {
+			c.JSON(http.StatusConflict, map[string]string{"error": fmt.Sprintf(lang.Text("内置沙箱 %s 不能删除", "Built-in sandbox %s cannot be deleted."), id)})
+			return
+		}
+		if repo.IsBuiltInSandboxTemplateID(id) {
+			c.JSON(http.StatusConflict, map[string]string{"error": fmt.Sprintf(lang.Text("内置沙箱模板 %s 只读，不能删除", "Built-in sandbox template %s is read-only and cannot be deleted."), id)})
+			return
+		}
 	}
 	if shared {
 		c.JSON(http.StatusConflict, map[string]string{"error": fmt.Sprintf(lang.Text("共享状态的%s不能删除，请先取消共享", "Shared %s cannot be deleted. Unshare it first."), catalogAssetKindLabel(kind, lang))})
@@ -1043,6 +1049,10 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 		var v domain.SandboxProfile
 		if decode(c, &v) {
 			v.ID, v.ProjectID = strings.TrimSpace(v.ID), strings.TrimSpace(v.ProjectID)
+			if repo.IsBuiltInSandboxTemplateID(v.ID) {
+				c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("内置沙箱模板只读，请复制为项目沙箱后修改", "Built-in sandbox templates are read-only. Copy one to a project sandbox to edit it.")})
+				return
+			}
 			reserved, err := h.repo.IsReservedSandboxID(v.ID)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})

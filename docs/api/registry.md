@@ -183,9 +183,11 @@ docker 沙箱的 Dockerfile 存在沙箱里，随沙箱一起共享，没有单�
 
 返回 `SandboxProfile[]`，`200`。字段为 `id`、`name`、`driver`（`native|docker`；保存 `seatbelt` 或 `bwrap` 会归一成 `native`，运行时在 macOS 解析为 seatbelt、在 Linux 解析为 bwrap；尚未迁移的 `local` 行读出时也是 `native`）、`dockerfile`、`readOnlyRootFS`、`environment` 和可选的 `toolchain`、`cpuMillicores`、`memoryMiB`、`storageMiB`。`toolchain` 记录沙箱内的工具和版本，供 Agent 选择沙箱。`dockerfile` 为 `{content, files}`，`files` 是构建上下文文件（相对路径 → 内容）。
 
+数据库中没有记录时，列表尾部仍返回代码内置的只读共享配置：`generic-go`、`generic-rust`、`generic-python`（平台默认 `generic-docker` 同样由代码提供）。模板不写入数据库，`PUT`/`DELETE` 它们返回 `409`；需要定制时用新 `id` 和项目 `projectId` 重新 `PUT` 一份项目沙箱。
+
 ### `PUT /api/sandboxes`
 
-`id` 必填，成功 `200 {"ok":true}`；校验/存储失败 `400`。`docker` 必须带非空的 `dockerfile.content`；`dockerfile` 和 `readOnlyRootFS` 只对 `docker` 生效，改成 `native` 后在保存时丢弃。`files` 的 key 必须是安全的相对路径，变量名不得含 `=`/NUL。`driver` 为 `local` 时返回 `400`。
+`id` 必填，成功 `200 {"ok":true}`；校验/存储失败 `400`。内置模板 ID（`generic-docker`、`generic-go`、`generic-rust`、`generic-python`，大小写不敏感）返回 `409`。`docker` 必须带非空的 `dockerfile.content`；`dockerfile` 和 `readOnlyRootFS` 只对 `docker` 生效，改成 `native` 后在保存时丢弃。`files` 的 key 必须是安全的相对路径，变量名不得含 `=`/NUL。`driver` 为 `local` 时返回 `400`。
 
 Docker 沙箱可设置整数 `cpuMillicores`、`memoryMiB` 和 `storageMiB`。`1000` 毫核等于 1 核。
 启用时 CPU 至少 `10` 毫核，内存至少 `6` MiB，存储至少 `1` MiB。
@@ -195,7 +197,7 @@ Native 沙箱的这三个字段可省略或传 `0`。
 
 ### `DELETE /api/sandboxes?id={id}`
 
-删除沙箱配置。前置条件：不是内置 `generic-docker`、未共享、且未被任何 LOOP 引用，否则 `409`；成功 `204`。
+删除沙箱配置。前置条件：不是内置 `generic-docker` 或内置模板、未共享、且未被任何 LOOP 引用，否则 `409`；成功 `204`。
 
 ```bash
 curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X PUT \

@@ -36,13 +36,23 @@ func payloadOne[T any](db *gorm.DB, table, id string) (T, bool) {
 
 // payloadList reads every JSON payload row matching the optional condition.
 func payloadList[T any](db *gorm.DB, table, query string, args ...any) []T {
+	out, err := payloadListChecked[T](db, table, query, args...)
+	if err != nil {
+		return []T{}
+	}
+	return out
+}
+
+// payloadListChecked is payloadList for callers that must distinguish a
+// database failure from an empty table.
+func payloadListChecked[T any](db *gorm.DB, table, query string, args ...any) ([]T, error) {
 	q := db.Table(table)
 	if query != "" {
 		q = q.Where(query, args...)
 	}
 	var rows []payloadRow
-	if q.Find(&rows).Error != nil {
-		return []T{}
+	if err := q.Find(&rows).Error; err != nil {
+		return nil, err
 	}
 	out := make([]T, 0, len(rows))
 	for _, row := range rows {
@@ -51,7 +61,7 @@ func payloadList[T any](db *gorm.DB, table, query string, args ...any) []T {
 			out = append(out, item)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // upsert inserts a row, replacing every column when the primary key already

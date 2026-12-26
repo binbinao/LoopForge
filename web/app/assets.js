@@ -26,7 +26,8 @@ function assetProjectName(a){return assetOwnerProjectName(a)||'平台'}
 // Only the 平台 fallback is product copy and still translates.
 function assetProjectNameHTML(a){const name=assetOwnerProjectName(a);return name?`<span data-i18n-skip>${escapeHTML(name)}</span>`:'平台'}
 function assetUserDataAttr(value){return value?' data-i18n-skip':''}
-function assetIsBuiltin(a,type=state.assetType){return type==='sandboxes'&&a?.id==='generic-docker'}
+const BUILTIN_SANDBOX_IDS=['generic-docker','generic-go','generic-rust','generic-python'];
+function assetIsBuiltin(a,type=state.assetType){return type==='sandboxes'&&BUILTIN_SANDBOX_IDS.includes(a?.id)}
 function assetStatusHTML(a){
   if(!catalogOwned(a.projectId))return `<span class="asset-status is-from"><i></i>来自 ${assetProjectNameHTML(a)}</span>`;
   return `<span class="asset-status ${a.shared?'is-on':''}"><i></i>${a.shared?'已共享':'未共享'}</span>`;
@@ -51,6 +52,10 @@ function assetDisplayName(a,type=state.assetType){
   const name=a?.name||a?.id||'';
   if(type==='sandboxes'&&a?.id==='generic-docker'&&(name==='Docker 隔离沙箱'||name==='通用后端容器沙箱')){
     return typeof lfT==='function'?lfT(name,'Docker sandbox'):name;
+  }
+  if(type==='sandboxes'&&assetIsBuiltin(a,type)){
+    const en={'Go 开发沙箱':'Go sandbox','Rust 开发沙箱':'Rust sandbox','Python 开发沙箱':'Python sandbox'}[name];
+    if(en&&typeof lfT==='function')return lfT(name,en);
   }
   return name;
 }
@@ -123,7 +128,7 @@ function assetDetailHeadHTML(a,{creating=false,dirty=false}={}){
     :'填写标识和名称后创建。'):(a.description||'暂无说明');
   let actions;
   if(creating)actions=`<button type="button" class="button" data-asset-cancel>取消</button><button type="submit" form="assetForm" class="button primary" data-asset-save>${huiIcon('plus')}创建${escapeHTML(kind)}</button>`;
-  else if(readonly)actions=`<span class="asset-badge is-ro">${huiIcon('lock')}只读 · 可直接在本项目使用</span>`;
+  else if(readonly)actions=(state.assetType==='sandboxes'&&assetIsBuiltin(a)?`<button type="button" class="button primary" data-asset-copy-sandbox>${huiIcon('copy')}${lfT('复制为项目沙箱','Copy to project sandbox')}</button>`:'')+`<span class="asset-badge is-ro">${huiIcon('lock')}只读 · 可直接在本项目使用</span>`;
   else{
     const blocked=assetDeleteBlocked(a);
     actions=`<span class="asset-dirty" data-asset-dirty ${dirty?'':'hidden'}><i></i>未保存</span>`+
@@ -144,6 +149,7 @@ function renderAssetDetailHead(a){
   head.innerHTML=assetDetailHeadHTML(a,{creating,dirty:!!state.assetDirty});
   $$('#assetDetailPane [data-asset-back], #assetDetailPane [data-asset-cancel]').forEach(el=>el.onclick=e=>{e.preventDefault();closeAssetDetail()});
   const share=head.querySelector('[data-asset-share]');if(share)share.onclick=()=>toggleAssetShare(a.id);
+  const copySandbox=head.querySelector('[data-asset-copy-sandbox]');if(copySandbox)copySandbox.onclick=()=>copyBuiltinSandbox(a);
   const more=$('#assetMoreBtn');if(more)more.onclick=e=>{e.stopPropagation();$('#assetMoreMenu')?.classList.contains('is-open')?closeAssetMenu(true):openAssetMenu()};
   const del=head.querySelector('[data-asset-delete]');if(del)del.onclick=()=>{if(del.disabled)return;closeAssetMenu();deleteAsset(a.id)};
   bindAssetDetailChrome();
@@ -242,6 +248,33 @@ async function createConversationSandbox(projectId){
   switchView('sandboxes');
   openAssetDetail('__new__',{driver:'docker'});
 }
+// Built-in templates are copied into a fresh project-owned sandbox: a new id
+// and name avoid collisions, while the image recipe and toolchain carry over.
+function builtinSandboxCopyDefaults(a,items=state.data.sandboxes||[]){
+  const taken=new Set((items||[]).map(x=>x.id));
+  let id=`${a.id}-copy`,n=2;
+  while(taken.has(id)||assetIsBuiltin({id}))id=`${a.id}-copy-${n++}`;
+  const name=assetDisplayName(a)||a.id;
+  return {
+    id,
+    name:lfT(`${name} 副本`,`${name} copy`),
+    description:a.description||'',
+    driver:sandboxDriverOption(a.driver),
+    toolchain:a.toolchain||'',
+    environment:{...(a.environment||{})},
+    dockerfile:{content:a.dockerfile?.content||'',files:{...(a.dockerfile?.files||{})}},
+    readOnlyRootFS:!!a.readOnlyRootFS,
+    dependencyCache:!!a.dependencyCache,
+    privileged:!!a.privileged,
+    cpuMillicores:a.cpuMillicores||0,
+    memoryMiB:a.memoryMiB||0,
+    storageMiB:a.storageMiB||0,
+  };
+}
+function copyBuiltinSandbox(a){
+  if(!assetIsBuiltin(a))return;
+  openAssetDetail('__new__',builtinSandboxCopyDefaults(a));
+}
 function openAssetDetail(id,defaults={}){
   if(!id||state.selectedAsset===id)return;
   const type=state.assetType;
@@ -302,7 +335,7 @@ function assetReferenceNames(a){
 }
 function assetDeleteBlocked(a){
   if(!a?.id)return '无法删除';
-  if(state.assetType==='sandboxes'&&a.id==='generic-docker')return `内置沙箱 ${a.id} 不能删除`;
+  if(state.assetType==='sandboxes'&&assetIsBuiltin(a))return lfT(`内置沙箱 ${a.id} 不能删除`,`Built-in sandbox ${a.id} can't be deleted`);
   if(a.shared)return lfT(`共享状态的${assetKindLabel()}不能删除，请先取消共享`,`A shared ${assetKindLabelEn()} can't be deleted. Stop sharing it first`);
   const refs=assetReferenceNames(a);
   if(refs.length)return lfT(`${assetKindLabel()}仍被 ${refs.length} 个${assetRefKindLabel()}引用（${refs.join('、')}），请先解除引用`,`This ${assetKindLabelEn()} is still used by ${refs.length} ${assetRefKindLabelEn(refs.length)} (${refs.join(', ')}). Remove those references first`);

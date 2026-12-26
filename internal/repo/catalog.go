@@ -429,22 +429,30 @@ func BuiltInExecutorForKind(kind string) (domain.ExecutorDefinition, bool) {
 // ---------- Sandboxes ----------
 
 func (r *CatalogRepo) Sandboxes() []domain.SandboxProfile {
-	profiles := payloadList[domain.SandboxProfile](r.DB, "sandboxes", "")
+	profiles, err := payloadListChecked[domain.SandboxProfile](r.DB, "sandboxes", "")
+	if err != nil {
+		return []domain.SandboxProfile{}
+	}
 	profiles = slices.DeleteFunc(profiles, func(profile domain.SandboxProfile) bool {
-		return isDefaultSandboxID(profile.ID) && !platformSandboxOwner(profile.ProjectID)
+		return IsBuiltInSandboxTemplateID(profile.ID) ||
+			isDefaultSandboxID(profile.ID) && !platformSandboxOwner(profile.ProjectID)
 	})
 	for i := range profiles {
 		profiles[i] = platformSandboxProfile(profiles[i])
 	}
+	hasDefault := false
 	for _, profile := range profiles {
 		if profile.ID == DefaultSandboxProfileID {
-			return profiles
+			hasDefault = true
+			break
 		}
 	}
-	if profile, ok := r.Sandbox(DefaultSandboxProfileID); ok {
-		profiles = append(profiles, profile)
+	if !hasDefault {
+		if profile, ok := r.Sandbox(DefaultSandboxProfileID); ok {
+			profiles = append(profiles, profile)
+		}
 	}
-	return profiles
+	return append(profiles, BuiltInSandboxTemplates()...)
 }
 
 // SandboxDockerfiles reads the catalog's build inputs for image reclamation.
@@ -454,7 +462,7 @@ func (r *CatalogRepo) SandboxDockerfiles() ([]domain.DockerfileDefinition, error
 	if err := r.DB.Select("id", "payload").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	dockerfiles := make([]domain.DockerfileDefinition, 0, len(rows)+1)
+	dockerfiles := make([]domain.DockerfileDefinition, 0, len(rows)+1+len(builtInSandboxTemplates))
 	for _, row := range rows {
 		var payload struct {
 			Dockerfile *domain.SandboxDockerfile `json:"dockerfile"`
@@ -469,6 +477,11 @@ func (r *CatalogRepo) SandboxDockerfiles() ([]domain.DockerfileDefinition, error
 	if fallback := domain.RunnerSandbox(GenericDockerSandbox()).Dockerfile; fallback != nil {
 		dockerfiles = append(dockerfiles, *fallback)
 	}
+	for _, template := range BuiltInSandboxTemplates() {
+		if dockerfile := domain.RunnerSandbox(template).Dockerfile; dockerfile != nil {
+			dockerfiles = append(dockerfiles, *dockerfile)
+		}
+	}
 	return dockerfiles, nil
 }
 
@@ -477,9 +490,14 @@ func (r *CatalogRepo) Sandbox(id string) (domain.SandboxProfile, bool) {
 	if id == "" {
 		return domain.SandboxProfile{}, false
 	}
+	template, isTemplate := builtInSandboxTemplate(id)
+	lookupID := id
+	if isTemplate {
+		lookupID = template.ID
+	}
 	isDefault := isDefaultSandboxID(id)
 	if isDefault {
-		id = DefaultSandboxProfileID
+		lookupID = DefaultSandboxProfileID
 	}
 	var profile domain.SandboxProfile
 	var row struct {
@@ -487,16 +505,28 @@ func (r *CatalogRepo) Sandbox(id string) (domain.SandboxProfile, bool) {
 		PlatformDefault bool
 	}
 	err := r.DB.Table("sandboxes").Select("payload, id = ? AS platform_default", DefaultSandboxProfileID).
-		Where("id = ?", id).Take(&row).Error
-	// A missing row may use the built-in default. Database failures or invalid
+		Where("id = ?", lookupID).Take(&row).Error
+	// A missing row may use a built-in profile. Database failures or invalid
 	// stored configuration must not silently switch a run's execution policy.
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		if reserved, err := r.IsReservedSandboxID(id); err == nil && reserved {
-			return GenericDockerSandbox(), true
+		if isTemplate {
+			return template, true
+		}
+		if isDefault {
+			if reserved, err := r.IsReservedSandboxID(lookupID); err == nil && reserved {
+				return GenericDockerSandbox(), true
+			}
 		}
 		return domain.SandboxProfile{}, false
 	}
-	if err != nil || json.Unmarshal(row.Payload, &profile) != nil {
+	if err != nil {
+		return domain.SandboxProfile{}, false
+	}
+	if isTemplate {
+		// Built-in templates stay authoritative over any leftover sandboxes row.
+		return template, true
+	}
+	if json.Unmarshal(row.Payload, &profile) != nil {
 		return domain.SandboxProfile{}, false
 	}
 	if isDefault || row.PlatformDefault {
@@ -574,6 +604,9 @@ func (r *CatalogRepo) PutSandbox(v domain.SandboxProfile) error {
 	if strings.TrimSpace(v.ID) == "" || strings.TrimSpace(v.Name) == "" {
 		return errors.New("sandbox id and name are required")
 	}
+	if IsBuiltInSandboxTemplateID(v.ID) {
+		return fmt.Errorf("内置沙箱模板 %s 只读，请复制为项目沙箱后修改", strings.TrimSpace(v.ID))
+	}
 	reserved, err := r.IsReservedSandboxID(v.ID)
 	if err != nil {
 		return err
@@ -601,6 +634,9 @@ func (r *CatalogRepo) PutSandbox(v domain.SandboxProfile) error {
 
 func (r *CatalogRepo) DeleteSandbox(id string) error {
 	id = strings.TrimSpace(id)
+	if template, ok := builtInSandboxTemplate(id); ok {
+		return fmt.Errorf("内置沙箱模板 %s 只读，不能删除", template.ID)
+	}
 	reserved, err := r.IsReservedSandboxID(id)
 	if err != nil {
 		return err

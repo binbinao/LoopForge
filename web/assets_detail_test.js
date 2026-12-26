@@ -130,6 +130,34 @@ reset('sandboxes', { sandboxes: [{ id: 'generic-docker', name: '通用 Docker', 
 head = ctx.assetDetailHeadHTML(ctx.state.data.sandboxes[0], {});
 assert.ok(head.includes('内置沙箱 generic-docker 不能删除'), 'builtin reason');
 assert.ok(ctx.assetOverviewCardHTML(ctx.state.data.sandboxes[0]).includes('<dt>类型</dt><dd>内置</dd>'));
+const template = {
+  id: 'generic-go', name: 'Go 开发沙箱', projectId: 'platform', shared: true, driver: 'docker',
+  toolchain: 'Go 1.26、Git', environment: { GOPROXY: 'https://goproxy.cn,direct' },
+  dockerfile: { content: 'FROM golang:1.26-bookworm', files: { 'config.toml': 'x' } },
+  readOnlyRootFS: true, dependencyCache: true, privileged: true,
+  cpuMillicores: 1500, memoryMiB: 2048, storageMiB: 4096,
+};
+for (const id of ['generic-docker', 'generic-go', 'generic-rust', 'generic-python']) {
+  assert.ok(ctx.assetIsBuiltin({ id }), `${id} is a built-in sandbox`);
+}
+assert.ok(!ctx.assetIsBuiltin({ id: 'generic-go-copy' }), 'copies are project-owned');
+const templateHead = ctx.assetDetailHeadHTML(template, {});
+assert.ok(templateHead.includes('data-asset-copy-sandbox') && templateHead.includes('复制为项目沙箱'), templateHead);
+assert.ok(templateHead.includes('只读 · 可直接在本项目使用') && !templateHead.includes('data-asset-delete'), templateHead);
+assert.deepStrictEqual(buttons(templateHead), ['back']);
+const copy = ctx.builtinSandboxCopyDefaults(template, [{ id: 'generic-go-copy' }]);
+assert.strictEqual(copy.id, 'generic-go-copy-2');
+assert.strictEqual(copy.name, 'Go 开发沙箱 副本');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(copy)), {
+  id: 'generic-go-copy-2', name: 'Go 开发沙箱 副本', description: '',
+  driver: 'docker', toolchain: 'Go 1.26、Git',
+  environment: { GOPROXY: 'https://goproxy.cn,direct' },
+  dockerfile: { content: 'FROM golang:1.26-bookworm', files: { 'config.toml': 'x' } },
+  readOnlyRootFS: true, dependencyCache: true, privileged: true,
+  cpuMillicores: 1500, memoryMiB: 2048, storageMiB: 4096,
+});
+assert.strictEqual(ctx.builtinSandboxCopyDefaults({ ...template, driver: 'seatbelt' }, []).driver, 'native');
+assert.ok(!('shared' in copy) && !('projectId' in copy), 'copy becomes a new project asset on save');
 assert.ok(ctx.assetCardHTML({ id: 'd', projectId: 'p1', driver: 'docker', dockerfile: { content: 'FROM x\nRUN y\n' } }).includes('Dockerfile 2 行'));
 assert.ok(ctx.assetCardHTML({ id: 'd', projectId: 'p1', driver: 'docker' }).includes('Docker'));
 assert.ok(ctx.assetCardHTML({ id: 'n', projectId: 'p1', driver: 'seatbelt' }).includes('系统轻量隔离'));
