@@ -97,3 +97,17 @@ Preserve the platform architecture; keep deployment-specific adapters isolated. 
   `migrateLegacyProjectTapd`），`Open` 只留连接 + gorm AutoMigrate，
   `migrations/` 清空为手动 SQL 脚本目录，测试默认数据移入
   `internal/repo/opentest.go`。
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues at `binbinao/LoopForge`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role triage vocabulary. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
