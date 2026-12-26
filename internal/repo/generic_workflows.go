@@ -37,6 +37,9 @@ const (
 const (
 	GenericProductDeliveryWorkflowID  = "generic-product-delivery"
 	GenericFrontendDeliveryWorkflowID = "generic-frontend-delivery"
+	GenericGoDeliveryWorkflowID       = "generic-go-delivery"
+	GenericRustDeliveryWorkflowID     = "generic-rust-delivery"
+	GenericPythonDeliveryWorkflowID   = "generic-python-delivery"
 )
 
 const (

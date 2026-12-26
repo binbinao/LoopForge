@@ -17,6 +17,7 @@ fi
 bash scripts/install-observability-schema.sh
 docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < migrations/seed/001_public_catalog.sql
 docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < migrations/seed/002_welcome_project.sql
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < migrations/seed/003_language_loops.sql
 port="${AGENTFLOW_HTTP_PORT:-8090}"
 printf 'Open http://localhost:%s — account: admin — password: .local/admin-password\n' "$port"
 export AGENTFLOW_RUNNER_BINARY="$PWD/.local/bin/agentflow-runner-{os}-{arch}"

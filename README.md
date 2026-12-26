@@ -62,7 +62,7 @@ Both paths track the same **requirements**, so every change, whether made in cha
 
 Ask a coding agent to "fix this bug" and the result depends on that run. It might skip the plan, forget the tests, review its own code, or stop halfway without anyone noticing. That's fine for a demo, but it isn't how a team ships.
 
-- **Repeatable.** Same LOOP, same stages, same checks for every requirement. Start from built-in backend, frontend, bug-fix and product LOOPs.
+- **Repeatable.** Same LOOP, same stages, same checks for every requirement. Start from built-in backend, frontend, bug-fix, product and Go/Rust/Python language LOOPs.
 - **Separated roles.** Planning, implementation, review and testing each get their own prompt, executor, model, rules, Skills and MCP tools. A role works as a LOOP node or as a subagent in chat.
 - **Human on the loop.** Agents run on their own while you supervise. Pause, steer or take over anytime, and approval gates stop the run where a human must decide: approve, or send the work back to a chosen step.
 - **Observable and resumable.** Node status, tool traces, logs and artifacts in one place. Pause, retry a failed step, or rerun from any node.

@@ -70,7 +70,9 @@ func InferSOPLane(wf WorkflowDefinition) string {
 		return SOPLaneDesign
 	case strings.Contains(hay, "generic-backend") || strings.Contains(hay, "后端交付") ||
 		strings.Contains(hay, "requirement-development") || strings.Contains(hay, "loopforge") ||
-		strings.Contains(hay, "需求开发"):
+		strings.Contains(hay, "需求开发") ||
+		strings.Contains(hay, "generic-go") || strings.Contains(hay, "generic-rust") ||
+		strings.Contains(hay, "generic-python") || strings.Contains(hay, "开发交付"):
 		return SOPLaneBackend
 	case strings.Contains(hay, "issue-fix") || strings.Contains(hay, "缺陷修复") ||
 		(strings.Contains(hay, "修复") && !strings.Contains(hay, "交付")):

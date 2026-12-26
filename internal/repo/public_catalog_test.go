@@ -13,26 +13,32 @@ import (
 
 func publicCatalogTemplates(t *testing.T) map[string]GenericTemplate {
 	t.Helper()
-	raw, err := os.ReadFile("../../migrations/seed/001_public_catalog.sql")
+	files, err := filepath.Glob("../../migrations/seed/*.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
 	pattern := regexp.MustCompile(`^INSERT IGNORE INTO generic_templates .*VALUES \('([^']*)','[^']*','(.*)',UTC_TIMESTAMP\(\)\);$`)
 	templates := map[string]GenericTemplate{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		match := pattern.FindStringSubmatch(line)
-		if match == nil {
-			continue
-		}
-		var template GenericTemplate
-		payload := strings.NewReplacer(`\\`, `\`, `''`, `'`).Replace(match[2])
-		if err := json.Unmarshal([]byte(payload), &template); err != nil {
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
 			t.Fatal(err)
 		}
-		templates[match[1]] = template
+		for _, line := range strings.Split(string(raw), "\n") {
+			match := pattern.FindStringSubmatch(line)
+			if match == nil {
+				continue
+			}
+			var template GenericTemplate
+			payload := strings.NewReplacer(`\\`, `\`, `''`, `'`).Replace(match[2])
+			if err := json.Unmarshal([]byte(payload), &template); err != nil {
+				t.Fatal(err)
+			}
+			templates[match[1]] = template
+		}
 	}
-	if len(templates) != 4 {
-		t.Fatalf("expected four public templates, got %d", len(templates))
+	if len(templates) != 7 {
+		t.Fatalf("expected seven public templates, got %d", len(templates))
 	}
 	return templates
 }
@@ -63,7 +69,7 @@ func TestPublicCatalogPassesRunInputToEveryRole(t *testing.T) {
 // its command gate blocks while a checkout has unpushed work.
 func TestPublicCodeSOPsOpenMRBeforeDeliver(t *testing.T) {
 	templates := publicCatalogTemplates(t)
-	for _, id := range []string{GenericBackendDeliveryWorkflowID, GenericFrontendDeliveryWorkflowID, "issue-fix-production"} {
+	for _, id := range []string{GenericBackendDeliveryWorkflowID, GenericFrontendDeliveryWorkflowID, "issue-fix-production", GenericGoDeliveryWorkflowID, GenericRustDeliveryWorkflowID, GenericPythonDeliveryWorkflowID} {
 		template, ok := templates[id]
 		if !ok {
 			t.Fatalf("%s missing", id)

@@ -52,7 +52,8 @@ const sandboxTemplatePythonSetup = `ENV PIP_INDEX_URL=https://pypi.tuna.tsinghua
     PYTHONUNBUFFERED=1
 
 RUN python --version || python3 --version
-RUN pip install --no-cache-dir uv`
+RUN pip install --no-cache-dir uv pytest ruff mypy
+RUN npm install -g pyright`
 
 // sandboxTemplateDockerfile assembles the shared Agent CLI / Node layer on top
 // of a language image. The Node layer only contributes the binaries and npm
@@ -117,8 +118,8 @@ var builtInSandboxTemplates = []domain.SandboxProfile{
 	{
 		ID:          GenericPythonSandboxID,
 		Name:        "Python 开发沙箱",
-		Description: "基于 python:3.13-slim-bookworm 的 Python 开发环境，内置 Python 3.13、pip、uv、Agent CLI、Git 与常用命令行工具。",
-		Toolchain:   "Python 3.13、pip、uv、Node.js 22、npm、Git、GitHub CLI、GCC",
+		Description: "基于 python:3.13-slim-bookworm 的 Python 开发环境，内置 Python 3.13、pip、uv、pytest、ruff、mypy、pyright、Agent CLI、Git 与常用命令行工具。",
+		Toolchain:   "Python 3.13、pip、uv、pytest、ruff、mypy、pyright、Node.js 22、npm、Git、GitHub CLI、GCC",
 		ProjectID:   "platform",
 		Shared:      true,
 		Driver:      domain.SandboxDriverDocker,

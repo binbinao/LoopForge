@@ -1261,7 +1261,8 @@ func bindDefaultWorkflow(v *domain.Issue, projectWorkflowID, projectIssueWorkflo
 // templates stored in generic_templates.
 func isGenericWorkflowID(id string) bool {
 	switch strings.TrimSpace(id) {
-	case GenericBackendDeliveryWorkflowID, GenericProductDeliveryWorkflowID, GenericFrontendDeliveryWorkflowID:
+	case GenericBackendDeliveryWorkflowID, GenericProductDeliveryWorkflowID, GenericFrontendDeliveryWorkflowID,
+		GenericGoDeliveryWorkflowID, GenericRustDeliveryWorkflowID, GenericPythonDeliveryWorkflowID:
 		return true
 	default:
 		return false
