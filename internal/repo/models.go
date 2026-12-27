@@ -282,6 +282,7 @@ type schedulePlanRunRow struct {
 	RunID      string     `gorm:"column:run_id;size:64;index:idx_schedule_plan_runs_run"`
 	LeaseOwner string     `gorm:"column:lease_owner;size:255"`
 	LeaseUntil *time.Time `gorm:"column:lease_until"`
+	QueueSeq   int64      `gorm:"column:queue_seq;not null;default:0"`
 	Attempts   int        `gorm:"column:attempts"`
 	Revision   int        `gorm:"column:revision"`
 	Payload    []byte     `gorm:"column:payload;type:json"`
