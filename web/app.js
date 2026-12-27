@@ -1149,7 +1149,7 @@ async function boot(){
     }
     if(name==='schedulePlans'){
       const timelineRun=schedulePlanTimelineRouteId();
-      if(timelineRun&&typeof openSchedulePlanTimelineByRunId==='function')void openSchedulePlanTimelineByRunId(timelineRun,{fromRoute:true});
+      if(timelineRun&&typeof spOpenSchedulePlanTimelineByRunId==='function')void spOpenSchedulePlanTimelineByRunId(timelineRun,{fromRoute:true});
       else if(typeof closeSchedulePlanTimelineForRoute==='function')closeSchedulePlanTimelineForRoute();
       return;
     }
@@ -2569,7 +2569,7 @@ function switchView(name){
   if(name==='schedulePlans'&&typeof openSchedulePlansView==='function'){
     openSchedulePlansView();
     const timelineRun=schedulePlanTimelineRouteId();
-    if(timelineRun&&typeof openSchedulePlanTimelineByRunId==='function')void openSchedulePlanTimelineByRunId(timelineRun,{fromRoute:true});
+    if(timelineRun&&typeof spOpenSchedulePlanTimelineByRunId==='function')void spOpenSchedulePlanTimelineByRunId(timelineRun,{fromRoute:true});
     else if(typeof closeSchedulePlanTimelineForRoute==='function')closeSchedulePlanTimelineForRoute();
   }
   if(name==='bots')loadBots();
