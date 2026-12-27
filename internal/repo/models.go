@@ -255,6 +255,22 @@ type scheduleJobRow struct {
 
 func (scheduleJobRow) TableName() string { return "schedule_jobs" }
 
+// schedulePlanRow stores a SchedulePlan payload and the indexed columns used
+// by list filters. Revision is the optimistic concurrency version.
+type schedulePlanRow struct {
+	ID        string     `gorm:"column:id;primaryKey;size:64"`
+	ProjectID string     `gorm:"column:project_id;size:64;index:idx_schedule_plans_project_archived,priority:1"`
+	Name      string     `gorm:"column:name;size:255"`
+	Enabled   int        `gorm:"column:enabled"`
+	Archived  int        `gorm:"column:archived;index:idx_schedule_plans_project_archived,priority:2"`
+	Revision  int        `gorm:"column:revision"`
+	Payload   []byte     `gorm:"column:payload;type:json"`
+	Created   *time.Time `gorm:"column:created_at"`
+	Updated   *time.Time `gorm:"column:updated_at"`
+}
+
+func (schedulePlanRow) TableName() string { return "schedule_plans" }
+
 // scheduleJobExecutionRow is one schedule job execution; the indexed columns
 // mirror the payload for filtering.
 type scheduleJobExecutionRow struct {
@@ -899,7 +915,7 @@ func allModels() []any {
 		projectRow{}, projectMemberRow{}, projectJoinRequestRow{}, projectCredentialRow{}, repositoryRow{}, businessDomainRow{}, businessDomainAssignmentRow{},
 		agentRow{}, ruleRow{}, skillRow{}, skillFileRow{}, mcpServerRow{}, mcpFileRow{}, executorRow{},
 		sandboxRow{},
-		workflowRow{}, syncConfigRow{}, scheduleJobRow{}, scheduleJobExecutionRow{}, scheduleJobExecutionStatRow{}, sharedScheduleVersionRow{},
+		workflowRow{}, syncConfigRow{}, scheduleJobRow{}, schedulePlanRow{}, scheduleJobExecutionRow{}, scheduleJobExecutionStatRow{}, sharedScheduleVersionRow{},
 		issueRow{}, issueCommentRow{}, issueImageRow{}, issueAttachmentRow{}, taskRow{},
 		runAdmissionLockRow{}, runRow{}, runNodeRow{}, runEventRow{}, runTelemetryRow{}, runLogRow{}, runArtifactRow{}, runArtifactBlobRow{}, runArtifactBlobChunk{}, runEvalRow{}, runIssueAssetRow{},
 		runPreviewRow{}, previewSessionRow{}, previewBlobRow{}, WorkspaceCheckpoint{}, workspaceCheckpointChunk{},

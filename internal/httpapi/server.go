@@ -96,8 +96,9 @@ type Server struct {
 	stream          *streamHandlers   // stream.go
 	runners         *runnersHandlers  // runners.go
 	schedule        *scheduleHandlers // schedule.go（align.go 并入）
-	tokens          *tokenHandlers    // auth_tokens.go
-	syncAPI         *syncHandlers     // tracker.go
+	schedulePlans   *schedulePlansHandlers
+	tokens          *tokenHandlers // auth_tokens.go
+	syncAPI         *syncHandlers  // tracker.go
 	notifications   *notificationHandlers
 	botInteractions *botInteractionHandlers
 	botIdentities   *botIdentityHandlers
@@ -190,6 +191,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		stream:          stream,
 		runners:         &runnersHandlers{deps: d, runnerWaiters: newRunnerWaiterRegistry(), runnerControls: runnerControls, runnerBindCodes: map[string]runnerBindCode{}},
 		schedule:        &scheduleHandlers{deps: d},
+		schedulePlans:   &schedulePlansHandlers{deps: d},
 		tokens:          &tokenHandlers{deps: d},
 		syncAPI:         &syncHandlers{deps: d},
 		know:            &knowledgeHandlers{deps: d, svc: knowledgeSvc, exec: knowledgeExec, legacy: knowledge.NewLegacyService(s, randomID), activity: &knowledgeActivityLog{}},
@@ -694,6 +696,23 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/schedule-jobs/:id/enabled", api.schedule.scheduleJobEnabled)
 	g.GET("/api/schedule-job-executions", api.schedule.scheduleJobExecutions)
 	g.GET("/api/schedule-job-executions/dashboard", api.schedule.scheduleJobExecutionDashboard)
+
+	// --- schedule plans ---
+	g.GET("/api/schedule-plans/preview", api.schedulePlans.previewSchedulePlanTrigger)
+	g.POST("/api/schedule-plans/preview", api.schedulePlans.previewSchedulePlanTrigger)
+	g.GET("/api/schedule-plans/cron-preview", api.schedulePlans.previewSchedulePlanTrigger)
+	g.GET("/api/schedule-plans", api.schedulePlans.schedulePlans)
+	g.POST("/api/schedule-plans", api.schedulePlans.schedulePlans)
+	g.PUT("/api/schedule-plans", api.schedulePlans.schedulePlans)
+	g.Any("/api/schedule-plans/:id", api.schedulePlans.schedulePlan)
+	g.POST("/api/schedule-plans/:id/enabled", api.schedulePlans.schedulePlanEnabled)
+	g.PATCH("/api/schedule-plans/:id/enabled", api.schedulePlans.schedulePlanEnabled)
+	g.POST("/api/schedule-plans/:id/enable", api.schedulePlans.schedulePlanEnabled)
+	g.POST("/api/schedule-plans/:id/disable", api.schedulePlans.schedulePlanEnabled)
+	g.POST("/api/schedule-plans/:id/archive", api.schedulePlans.archiveSchedulePlan)
+	g.PATCH("/api/schedule-plans/:id/archive", api.schedulePlans.archiveSchedulePlan)
+	g.PUT("/api/schedule-plans/:id/archive", api.schedulePlans.archiveSchedulePlan)
+	g.GET("/api/schedule-plans/:id/preview", api.schedulePlans.schedulePlanPreview)
 
 	// --- runner management plane ---
 	g.GET("/api/runners", api.runners.runners)
