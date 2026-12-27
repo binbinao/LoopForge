@@ -14,7 +14,89 @@ import (
 type schedulePlanMetricsResponse struct {
 	PlanID    string                             `json:"planId,omitempty"`
 	PlanRunID string                             `json:"planRunId,omitempty"`
+	ProjectID string                             `json:"projectId,omitempty"`
+	Scope     string                             `json:"scope,omitempty"`
 	Metrics   []domain.SchedulePlanMetricSummary `json:"metrics"`
+}
+
+type schedulePlanEventsResponse struct {
+	Items     []domain.SchedulePlanEvent `json:"items"`
+	Total     int                        `json:"total"`
+	Limit     int                        `json:"limit"`
+	Offset    int                        `json:"offset"`
+	HasMore   bool                       `json:"hasMore"`
+	ProjectID string                     `json:"projectId,omitempty"`
+	Scope     string                     `json:"scope,omitempty"`
+}
+
+// schedulerObservabilityFilter applies the scheduler-wide access rule: platform
+// admins may query across all projects (optionally narrowed by projectId/planId);
+// other users must pass a projectId they can read, and results stay scoped to
+// that project with no cross-project scheduler-global rows.
+func (h *schedulePlansHandlers) schedulerObservabilityFilter(c *gin.Context) (domain.SchedulePlanEventFilter, bool) {
+	filter, ok := parseSchedulePlanEventFilter(c)
+	if !ok {
+		return filter, false
+	}
+	projectID := strings.TrimSpace(c.Query("projectId"))
+	planID := strings.TrimSpace(c.Query("planId"))
+	if !authRequired() || h.isPlatformAdmin(c.Request) {
+		filter.ProjectID = projectID
+		filter.PlanID = planID
+		return filter, true
+	}
+	if projectID == "" {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusForbidden, "forbidden", "非平台管理员查询调度可观测性必须指定可访问的 projectId"))
+		return filter, false
+	}
+	project, found := h.repo.Project(projectID)
+	if !found || !h.canAccessProject(c, project, false) {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusForbidden, "forbidden", "无权查询该项目的调度可观测性"))
+		return filter, false
+	}
+	filter.ProjectID = project.ID
+	filter.PlanID = planID
+	return filter, true
+}
+
+func (h *schedulePlansHandlers) schedulerEvents(c *gin.Context) {
+	if c.Request.Method != http.MethodGet {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法"))
+		return
+	}
+	filter, ok := h.schedulerObservabilityFilter(c)
+	if !ok {
+		return
+	}
+	page, err := h.repo.SchedulePlanEvents(filter)
+	if err != nil {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusInternalServerError, "events_query_failed", "查询调度事件失败"))
+		return
+	}
+	sanitizeSchedulePlanEventPage(&page)
+	c.JSON(http.StatusOK, schedulePlanEventsResponse{
+		Items: page.Items, Total: int(page.Total), Limit: page.Limit, Offset: page.Offset, HasMore: page.HasMore,
+		ProjectID: filter.ProjectID, Scope: "scheduler",
+	})
+}
+
+func (h *schedulePlansHandlers) schedulerMetrics(c *gin.Context) {
+	if c.Request.Method != http.MethodGet {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法"))
+		return
+	}
+	filter, ok := h.schedulerObservabilityFilter(c)
+	if !ok {
+		return
+	}
+	metrics, err := h.repo.SchedulePlanMetrics(filter)
+	if err != nil {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusInternalServerError, "metrics_query_failed", "查询调度指标失败"))
+		return
+	}
+	c.JSON(http.StatusOK, schedulePlanMetricsResponse{
+		PlanID: filter.PlanID, ProjectID: filter.ProjectID, Scope: "scheduler", Metrics: metrics,
+	})
 }
 
 func (h *schedulePlansHandlers) schedulePlanUsage(c *gin.Context) {
@@ -166,6 +248,8 @@ func (h *schedulePlansHandlers) schedulePlanRunMetrics(c *gin.Context) {
 
 func parseSchedulePlanEventFilter(c *gin.Context) (domain.SchedulePlanEventFilter, bool) {
 	filter := domain.SchedulePlanEventFilter{
+		PlanID:    strings.TrimSpace(c.Query("planId")),
+		ProjectID: strings.TrimSpace(c.Query("projectId")),
 		PlanRunID: strings.TrimSpace(c.Query("planRunId")),
 		RunID:     strings.TrimSpace(c.Query("runId")),
 		NodeID:    strings.TrimSpace(c.Query("nodeId")),

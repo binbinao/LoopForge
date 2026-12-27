@@ -741,6 +741,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/schedule-plans/:id/usage", api.schedulePlans.schedulePlanUsage)
 	g.GET("/api/schedule-plans/:id/events", api.schedulePlans.schedulePlanEvents)
 	g.GET("/api/schedule-plans/:id/metrics", api.schedulePlans.schedulePlanMetrics)
+	g.GET("/api/schedule-observability/events", api.schedulePlans.schedulerEvents)
+	g.GET("/api/schedule-observability/metrics", api.schedulePlans.schedulerMetrics)
 	g.GET("/api/schedule-plans/:id/runs", api.schedulePlans.schedulePlanRuns)
 	g.POST("/api/schedule-plans/:id/runs", api.schedulePlans.schedulePlanRuns)
 	g.POST("/api/schedule-plans/:id/run", api.schedulePlans.triggerSchedulePlan)
