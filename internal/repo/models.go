@@ -271,6 +271,26 @@ type schedulePlanRow struct {
 
 func (schedulePlanRow) TableName() string { return "schedule_plans" }
 
+// schedulePlanRunRow is the durable trigger ledger for schedule plans. The
+// unique (plan_id, trigger_key) index is the final at-most-once trigger
+// guarantee across concurrent schedulers and crashes.
+type schedulePlanRunRow struct {
+	ID         string     `gorm:"column:id;primaryKey;size:64"`
+	PlanID     string     `gorm:"column:plan_id;size:64;uniqueIndex:idx_schedule_plan_runs_plan_trigger,priority:1"`
+	TriggerKey string     `gorm:"column:trigger_key;size:255;uniqueIndex:idx_schedule_plan_runs_plan_trigger,priority:2"`
+	Status     string     `gorm:"column:status;size:32;index:idx_schedule_plan_runs_status"`
+	RunID      string     `gorm:"column:run_id;size:64;index:idx_schedule_plan_runs_run"`
+	LeaseOwner string     `gorm:"column:lease_owner;size:255"`
+	LeaseUntil *time.Time `gorm:"column:lease_until"`
+	Attempts   int        `gorm:"column:attempts"`
+	Revision   int        `gorm:"column:revision"`
+	Payload    []byte     `gorm:"column:payload;type:json"`
+	Created    *time.Time `gorm:"column:created_at"`
+	Updated    *time.Time `gorm:"column:updated_at"`
+}
+
+func (schedulePlanRunRow) TableName() string { return "schedule_plan_runs" }
+
 // scheduleJobExecutionRow is one schedule job execution; the indexed columns
 // mirror the payload for filtering.
 type scheduleJobExecutionRow struct {
@@ -395,6 +415,11 @@ type runRow struct {
 	WorkspaceEditUntil *time.Time `gorm:"column:workspace_edit_until"`
 	WorkspaceCleaned   *time.Time `gorm:"column:workspace_cleaned_at"`
 	CleanupNotBefore   *time.Time `gorm:"column:workspace_cleanup_not_before"`
+	SchedulePlanID     string     `gorm:"column:schedule_plan_id;size:64;index:idx_runs_schedule_plan"`
+	SchedulePlanRunID  string     `gorm:"column:schedule_plan_run_id;size:64;index:idx_runs_schedule_plan_run"`
+	SchedulePlanRev    int        `gorm:"column:schedule_plan_revision"`
+	TriggerOrigin      string     `gorm:"column:trigger_origin;size:32"`
+	ScheduledFor       *time.Time `gorm:"column:scheduled_for"`
 	Created            *time.Time `gorm:"column:created_at"`
 	Updated            *time.Time `gorm:"column:updated_at"`
 }
@@ -915,7 +940,7 @@ func allModels() []any {
 		projectRow{}, projectMemberRow{}, projectJoinRequestRow{}, projectCredentialRow{}, repositoryRow{}, businessDomainRow{}, businessDomainAssignmentRow{},
 		agentRow{}, ruleRow{}, skillRow{}, skillFileRow{}, mcpServerRow{}, mcpFileRow{}, executorRow{},
 		sandboxRow{},
-		workflowRow{}, syncConfigRow{}, scheduleJobRow{}, schedulePlanRow{}, scheduleJobExecutionRow{}, scheduleJobExecutionStatRow{}, sharedScheduleVersionRow{},
+		workflowRow{}, syncConfigRow{}, scheduleJobRow{}, schedulePlanRow{}, schedulePlanRunRow{}, scheduleJobExecutionRow{}, scheduleJobExecutionStatRow{}, sharedScheduleVersionRow{},
 		issueRow{}, issueCommentRow{}, issueImageRow{}, issueAttachmentRow{}, taskRow{},
 		runAdmissionLockRow{}, runRow{}, runNodeRow{}, runEventRow{}, runTelemetryRow{}, runLogRow{}, runArtifactRow{}, runArtifactBlobRow{}, runArtifactBlobChunk{}, runEvalRow{}, runIssueAssetRow{},
 		runPreviewRow{}, previewSessionRow{}, previewBlobRow{}, WorkspaceCheckpoint{}, workspaceCheckpointChunk{},

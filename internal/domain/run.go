@@ -30,6 +30,11 @@ type Run struct {
 	ConcurrencyExempt         bool              `json:"concurrencyExempt,omitempty"`
 	CancelRequested           bool              `json:"cancelRequested"`
 	PauseRequested            bool              `json:"pauseRequested"`
+	SchedulePlanID            string            `json:"planId,omitempty"`
+	SchedulePlanRunID         string            `json:"planRunId,omitempty"`
+	SchedulePlanRevision      int               `json:"planRevision,omitempty"`
+	TriggerOrigin             string            `json:"triggerOrigin,omitempty"`
+	ScheduledFor              *time.Time        `json:"scheduledFor,omitempty"`
 	Input                     string            `json:"input"`
 	Repository                RepositoryContext `json:"repository,omitempty"`
 	// Repositories lists every repository frozen into this run. Repository
