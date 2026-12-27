@@ -64,6 +64,7 @@ const spState={
   historyForbidden:false,
   historyNotice:null,
   cancellingRun:'',
+  timeline:null,
   manualPlan:null,
   manualSeq:0,
   manualKey:'',
@@ -603,6 +604,7 @@ function spRenderRunRow(run,opts={}){
   const attempts=Number(run.attempts)||0;
   const cancelling=!!opts.cancelling;
   const canCancel=!spRunTerminal(run.status)&&run.status!=='cancelling'&&!!planId&&!cancelling;
+  const timelineLink=planId?`<button type="button" class="button ghost small sp-run-link" data-sp-action="open-timeline" data-run-id="${escapeHTML(run.id)}" data-plan-id="${escapeHTML(planId)}">时间线</button>`:'';
   const runLink=runId?`<button type="button" class="button ghost small sp-run-link" data-sp-action="open-run" data-run-id="${escapeHTML(runId)}">查看运行 ↗</button>`:'<span class="sp-muted">尚无关联运行</span>';
   const cancel=canCancel?`<button type="button" class="button ghost small sp-danger" data-sp-action="cancel-run" data-run-id="${escapeHTML(run.id)}" data-plan-id="${escapeHTML(planId)}">取消运行</button>`:(cancelling?`<button type="button" class="button ghost small sp-danger" disabled>取消中…</button>`:'');
   return `<article class="sp-run-row" data-run-row="${escapeHTML(run.id)}" data-status="${escapeHTML(run.status||'')}">
@@ -610,8 +612,255 @@ function spRenderRunRow(run,opts={}){
       <div class="sp-run-head">${spBadge(st.label,st.tone)}<span class="sp-run-origin">${escapeHTML(origin)}</span><span class="sp-run-time">计划时间 ${escapeHTML(scheduled)}</span><span class="sp-run-time">触发时间 ${escapeHTML(triggered)}</span></div>
       <div class="sp-run-reason">${reason?`<span class="sp-run-reason-label">原因</span><span>${escapeHTML(reason)}</span>`:'<span class="sp-muted">无异常或跳过原因</span>'}</div>
     </div>
-    <div class="sp-run-side">${attempts?`<span class="sp-run-meta">尝试 ${attempts} 次</span>`:''}${runLink}${cancel}</div>
+    <div class="sp-run-side">${attempts?`<span class="sp-run-meta">尝试 ${attempts} 次</span>`:''}${timelineLink}${runLink}${cancel}</div>
   </article>`;
+}
+
+const SP_NODE_TYPES={
+  agent:'Agent 步骤',script:'脚本步骤',approval:'人工门禁',sop:'子 LOOP',
+  assistant_task:'定时助手任务',preview:'预览构建',command:'命令步骤',human:'人工确认',
+};
+const SP_NODE_STATUSES={
+  pending:{label:'等待执行',tone:'neutral'},running:{label:'运行中',tone:'info'},
+  waiting_approval:{label:'待确认',tone:'warn'},retrying:{label:'重试中',tone:'warn'},
+  succeeded:{label:'成功',tone:'success'},failed:{label:'失败',tone:'error'},
+  cancelled:{label:'已取消',tone:'neutral'},skipped:{label:'已跳过',tone:'warn'},
+};
+function spFormatDurationMs(ms){
+  const n=Number(ms);
+  if(!Number.isFinite(n)||n<0)return '—';
+  if(n<1000)return `${Math.round(n)} ms`;
+  const s=n/1000;
+  if(s<60)return `${s.toFixed(s<10?1:0)} 秒`;
+  const m=Math.floor(s/60),r=Math.round(s%60);
+  if(m<60)return `${m} 分 ${r} 秒`;
+  return `${Math.floor(m/60)} 小时 ${m%60} 分`;
+}
+function spTimeMs(value){
+  if(value==null||value==='')return NaN;
+  const d=new Date(value);
+  const t=d.getTime();
+  return Number.isFinite(t)&&d.getUTCFullYear()>1970?t:NaN;
+}
+function spNodeDurationMs(nr){
+  if(!nr)return NaN;
+  const start=spTimeMs(nr.startedAt),end=spTimeMs(nr.finishedAt);
+  if(Number.isFinite(start)&&Number.isFinite(end)&&end>=start)return end-start;
+  let total=0;
+  for(const at of Array.isArray(nr.attempts)?nr.attempts:[]){
+    const a=spTimeMs(at.startedAt),b=spTimeMs(at.finishedAt);
+    if(Number.isFinite(a)&&Number.isFinite(b)&&b>=a)total+=b-a;
+  }
+  return total||NaN;
+}
+function spFormatTokens(n){
+  const v=Number(n)||0;
+  if(v>=1e6)return `${(v/1e6).toFixed(v>=1e7?0:1)}M`;
+  if(v>=1e4)return `${(v/1e3).toFixed(0)}k`;
+  return v.toLocaleString('en-US');
+}
+function spFormatUsageUsage(usage){
+  const u=usage||{};
+  const total=Number(u.totalTokens)||Number(u.inputTokens||0)+Number(u.outputTokens||0);
+  if(!total&&!Number(u.costUsd))return '—';
+  const status=String(u.costStatus||'');
+  const cost=status==='unknown'||(!status&&!Number(u.costUsd))?'成本未知':`$${Number(u.costUsd||0).toFixed(4)}`;
+  return `${spFormatTokens(total)} tokens · ${spFormatTokens(u.inputTokens)} 输入 / ${spFormatTokens(u.outputTokens)} 输出 · 缓存 ${spFormatTokens(u.cacheReadTokens)} 读 / ${spFormatTokens(u.cacheWriteTokens)} 写 · ${cost}`;
+}
+function spUsageSummaryHTML(usage){
+  const u=usage||{};
+  const costStatus=String(u.costStatus||'');
+  const cost=Number(u.costUsd||0);
+  const costText=costStatus==='unknown'||(!cost&&costStatus!=='reported'&&costStatus!=='estimated')?'成本未知':`$${cost.toFixed(4)}`;
+  return `<div class="sp-tl-usage" data-tl-usage>
+    <div class="sp-tl-metric"><span>总 Token</span><b>${escapeHTML(spFormatTokens(u.totalTokens))}</b></div>
+    <div class="sp-tl-metric"><span>输入</span><b>${escapeHTML(spFormatTokens(u.inputTokens))}</b></div>
+    <div class="sp-tl-metric"><span>输出</span><b>${escapeHTML(spFormatTokens(u.outputTokens))}</b></div>
+    <div class="sp-tl-metric"><span>缓存读 / 写</span><b>${escapeHTML(spFormatTokens(u.cacheReadTokens))} / ${escapeHTML(spFormatTokens(u.cacheWriteTokens))}</b></div>
+    <div class="sp-tl-metric"><span>费用</span><b>${escapeHTML(costText)}</b></div>
+  </div>`;
+}
+function spTimelineCause(ledger,run){
+  const root=String(run?.rootCauseNodeId||ledger?.rootCauseNodeId||'');
+  const blocked=new Set([...(Array.isArray(run?.blockedNodeIds)?run.blockedNodeIds:[]),...(Array.isArray(ledger?.blockedNodeIds)?ledger.blockedNodeIds:[])]);
+  return {root,blocked};
+}
+function spTimelineNodeOrder(ledger,run){
+  const wf=(ledger&&ledger.planSnapshot&&ledger.planSnapshot.workflowSnapshot)||run?.workflowSnapshot||{};
+  const defs=Array.isArray(wf.nodes)?wf.nodes:[];
+  const nodes=run?.nodes||{};
+  const out=[],seen=new Set();
+  for(const def of defs){
+    if(!def||!def.id||seen.has(def.id))continue;
+    seen.add(def.id);
+    out.push({id:def.id,node:def,nr:nodes[def.id]||null});
+  }
+  for(const id of Object.keys(nodes)){
+    if(seen.has(id))continue;
+    seen.add(id);
+    out.push({id,node:{id,name:id,type:''},nr:nodes[id]||null});
+  }
+  return out;
+}
+function spTimelineLogsForNode(run,nodeId){
+  const logs=Array.isArray(run?.logs)?run.logs:[];
+  return logs.filter(log=>String((log&&log.nodeId)||(log&&log.context&&log.context.nodeId)||'')===String(nodeId||''));
+}
+function spTimelineArtifactsForNode(run,nodeId){
+  const artifacts=Array.isArray(run?.artifacts)?run.artifacts:[];
+  return artifacts.filter(a=>String(a&&a.nodeId||'')===String(nodeId||''));
+}
+function spTimelineAttemptsHTML(nr){
+  const attempts=Array.isArray(nr&&nr.attempts)?nr.attempts:[];
+  if(!attempts.length)return '';
+  return `<ol class="sp-tl-attempts" aria-label="执行尝试">${attempts.map((at,i)=>{
+    const st=SP_NODE_STATUSES[at.status]||{label:at.status||'未知',tone:'neutral'};
+    const start=spTimeMs(at.startedAt),end=spTimeMs(at.finishedAt);
+    const dur=Number.isFinite(start)&&Number.isFinite(end)&&end>=start?spFormatDurationMs(end-start):'';
+    return `<li class="sp-tl-attempt" data-attempt="${escapeHTML(at.attempt==null?i+1:at.attempt)}">
+      <span class="sp-tl-attempt-no">#${escapeHTML(at.attempt==null?i+1:at.attempt)}</span>
+      ${spBadge(st.label,st.tone)}
+      <span class="sp-tl-attempt-time">${escapeHTML(spFormatTime(at.startedAt))}${dur?` · ${escapeHTML(dur)}`:''}</span>
+      ${at.timeout?'<span class="sp-run-reason-label">超时</span>':''}
+      ${at.error?`<span class="sp-tl-attempt-error">${escapeHTML(at.error)}</span>`:''}
+    </li>`;
+  }).join('')}</ol>`;
+}
+function spTimelineNodeHTML(item,ctx){
+  const {id,node,nr}=item||{};
+  const {run,ledger,root,blocked}=ctx||{};
+  const status=nr?(SP_NODE_STATUSES[nr.status]||{label:nr.status||'未执行',tone:'neutral'}):{label:'未执行',tone:'neutral'};
+  const typeLabel=SP_NODE_TYPES[node.type]||node.type||'步骤';
+  const name=node.name||id;
+  const isRoot=root&&root===id;
+  const isBlocked=blocked&&blocked.has(id)||!!(nr&&nr.blockedBy);
+  const attempt=Number(nr?.attempt)||0;
+  const rework=Number(nr?.reworkCount)||0;
+  const retry=Number(nr?.retryCount)||0;
+  const dur=spNodeDurationMs(nr);
+  const skip=String(nr?.skipReason||'').trim();
+  const error=String(nr?.error||'').trim();
+  const blockedBy=String(nr?.blockedBy||'').trim();
+  const logs=spTimelineLogsForNode(run,id);
+  const artifacts=spTimelineArtifactsForNode(run,id);
+  const usage=nr&&nr.usage?nr.usage:null;
+  const structured=nr&&nr.structuredOutput!=null?nr.structuredOutput:null;
+  let structuredText='';
+  if(structured!=null){
+    if(typeof structured==='string')structuredText=structured;
+    else try{structuredText=JSON.stringify(structured,null,2)}catch{structuredText=String(structured)}
+  }
+  const output=String(nr?.output||nr?.outputTail||'');
+  const logsHTML=logs.length?`<details class="sp-tl-detail" open><summary>执行日志（${logs.length}）</summary><div class="sp-tl-logs">${logs.slice(0,80).map(log=>`<div class="sp-tl-log" data-log-level="${escapeHTML(log.level||'')}"><span class="sp-tl-log-time">${escapeHTML(spFormatTime(log.timestamp))}</span><span class="sp-tl-log-level">${escapeHTML(String(log.level||log.stream||'log').toUpperCase())}</span><span class="sp-tl-log-body">${escapeHTML(String(log.body||''))}</span></div>`).join('')}${logs.length>80?`<p class="sp-hint">仅显示前 80 条日志，完整日志请查看运行详情。</p>`:''}</div></details>`:'';
+  const artifactsHTML=artifacts.length?`<details class="sp-tl-detail" open><summary>产物（${artifacts.length}）</summary><ul class="sp-tl-artifacts">${artifacts.map(a=>`<li><span class="sp-meta-code">${escapeHTML(a.path||a.name||a.id||'产物')}</span><span class="sp-hint">${escapeHTML(a.mediaType||'')}${Number(a.size)>0?` · ${escapeHTML(String(a.size))} bytes`:''}</span></li>`).join('')}</ul></details>`:'';
+  const approval=nr&&nr.status==='waiting_approval'?`<div class="sp-tl-approval" role="status">
+    <b>等待人工确认</b>
+    <p>${escapeHTML(nr.question||nr.activity||'该步骤等待有权限的成员批准或打回。')}</p>
+    <div class="sp-tl-approval-actions">
+      <button type="button" class="button primary small" data-sp-tl-action="approve" data-node-id="${escapeHTML(id)}">批准并继续</button>
+      <button type="button" class="button ghost small sp-danger" data-sp-tl-action="reject" data-node-id="${escapeHTML(id)}">打回返工</button>
+    </div>
+  </div>`:'';
+  return `<article class="sp-tl-node${nr?'':' is-idle'}${isRoot?' is-root-cause':''}${isBlocked?' is-blocked':''}${nr&&nr.status==='waiting_approval'?' is-waiting':''}" data-tl-node="${escapeHTML(id)}" data-node-status="${escapeHTML(nr?.status||'')}">
+    <header class="sp-tl-node-head">
+      <span class="sp-tl-dot" data-tone="${escapeHTML(status.tone)}" aria-hidden="true"></span>
+      <div class="sp-tl-node-title"><b>${escapeHTML(name)}</b><span class="sp-hint">${escapeHTML(typeLabel)} · <code>${escapeHTML(id)}</code></span></div>
+      <div class="sp-tl-node-badges">${isRoot?spBadge('根因节点','error'):''}${isBlocked?spBadge('被阻塞','warn'):''}${spBadge(status.label,status.tone)}</div>
+    </header>
+    <div class="sp-tl-node-meta">
+      ${attempt?`<span>尝试 ${attempt} 次</span>`:''}${rework?`<span>返工 ${rework} 轮</span>`:''}${retry?`<span>重试 ${retry} 次</span>`:''}
+      <span>开始 ${escapeHTML(spFormatTime(nr?.startedAt))}</span><span>结束 ${escapeHTML(spFormatTime(nr?.finishedAt))}</span>
+      ${Number.isFinite(dur)?`<span>耗时 ${escapeHTML(spFormatDurationMs(dur))}</span>`:''}
+      ${nr?.provider||nr?.model?`<span>${escapeHTML([nr.provider,nr.model].filter(Boolean).join(' / '))}</span>`:''}
+    </div>
+    ${usage?`<div class="sp-tl-node-usage"><span>节点用量</span><b>${escapeHTML(spFormatUsageUsage(usage))}</b></div>`:''}
+    ${skip?`<div class="sp-tl-node-note is-skip"><b>跳过原因</b><span>${escapeHTML(skip)}</span></div>`:''}
+    ${blockedBy?`<div class="sp-tl-node-note is-skip"><b>阻塞来源</b><span>${escapeHTML(blockedBy)}</span></div>`:''}
+    ${error?`<div class="sp-tl-node-note is-error" role="alert"><b>错误信息</b><span>${escapeHTML(error)}</span></div>`:''}
+    ${spTimelineAttemptsHTML(nr)}
+    ${approval}
+    ${structuredText?`<details class="sp-tl-detail"><summary>结构化输出</summary><pre class="sp-tl-pre">${escapeHTML(structuredText)}</pre></details>`:''}
+    ${output?`<details class="sp-tl-detail"><summary>步骤输出</summary><pre class="sp-tl-pre">${escapeHTML(output)}</pre></details>`:''}
+    ${logsHTML}${artifactsHTML}
+  </article>`;
+}
+function spTimelineSnapshotHTML(ledger){
+  const snap=ledger&&ledger.planSnapshot||{};
+  const wf=snap.workflowSnapshot||{};
+  const params=ledger&&ledger.parameters&&typeof ledger.parameters==='object'?Object.entries(ledger.parameters):[];
+  const paramRows=params.length?params.map(([k,v])=>`<span class="sp-tl-param"><span class="sp-meta-code">${escapeHTML(k)}</span><span>${escapeHTML(String(v??''))}</span></span>`).join(''):'<span class="sp-muted">无参数</span>';
+  const trigger=String(snap.cron||'').trim()?`Cron ${snap.cron}`:Number(snap.intervalSec)>0?spFormatInterval(snap.intervalSec):'—';
+  return `<section class="sp-tl-section" aria-label="冻结快照">
+    <h3 class="sp-tl-h3">冻结快照</h3>
+    <div class="sp-tl-meta-grid">
+      <div><span class="sp-meta-label">计划</span><b>${escapeHTML(ledger?.planName||snap.name||ledger?.planId||'—')}</b></div>
+      <div><span class="sp-meta-label">计划版本</span><b>r${escapeHTML(String(ledger?.planRevision||snap.revision||'—'))}</b></div>
+      <div><span class="sp-meta-label">工作流</span><b>${escapeHTML(wf.name||ledger?.workflowId||'—')}</b></div>
+      <div><span class="sp-meta-label">触发规则</span><b>${escapeHTML(trigger)}</b><span class="sp-muted"> · ${escapeHTML(snap.timezone||SP_TIMEZONE)}</span></div>
+      <div><span class="sp-meta-label">并发策略</span><b>${escapeHTML(spConcurrencyLabel(snap))}</b></div>
+      <div><span class="sp-meta-label">快照节点</span><b>${escapeHTML(String((wf.nodes||[]).length))} 个</b></div>
+    </div>
+    <div class="sp-tl-params"><span class="sp-meta-label">运行参数</span>${paramRows}</div>
+  </section>`;
+}
+function spTimelineLedgerSummaryHTML(ledger){
+  if(!ledger)return '';
+  const st=spPlanRunStatus(ledger.status);
+  const reason=spRunReason(ledger);
+  const started=spTimeMs(ledger.startedAt),finished=spTimeMs(ledger.finishedAt)||spTimeMs(ledger.updatedAt);
+  const duration=Number.isFinite(started)&&Number.isFinite(finished)&&finished>=started?finished-started:NaN;
+  const runId=ledger.runId?String(ledger.runId):'';
+  const canCancel=!spRunTerminal(ledger.status)&&ledger.status!=='cancelling';
+  const canRetry=ledger.status==='failed';
+  return `<section class="sp-tl-summary" aria-label="运行概要">
+    <div class="sp-tl-summary-head">
+      ${spBadge(st.label,st.tone)}
+      <span class="sp-run-origin">${escapeHTML(spRunOriginLabel(ledger))}</span>
+      <span class="sp-run-time">计划时间 ${escapeHTML(ledger.scheduledFor?spFormatTime(ledger.scheduledFor):'—')}</span>
+      <span class="sp-run-time">触发时间 ${escapeHTML(spFormatTime(ledger.createdAt))}</span>
+      <span class="sp-run-time">结束时间 ${escapeHTML(spFormatTime(ledger.finishedAt))}</span>
+      ${Number.isFinite(duration)?`<span class="sp-run-time">耗时 ${escapeHTML(spFormatDurationMs(duration))}</span>`:''}
+    </div>
+    <div class="sp-tl-run-id"><span class="sp-meta-label">计划运行</span><code>${escapeHTML(ledger.id)}</code>${runId?`<span class="sp-meta-label">关联运行</span><code>${escapeHTML(runId)}</code>`:''}</div>
+    ${reason?`<div class="sp-tl-node-note is-error"><b>异常原因</b><span>${escapeHTML(reason)}</span></div>`:''}
+    <div class="sp-tl-actions">
+      ${runId?`<button type="button" class="button ghost small" data-sp-tl-action="open-run" data-run-id="${escapeHTML(runId)}">查看运行详情 ↗</button>`:''}
+      ${canRetry?`<button type="button" class="button primary small" data-sp-tl-action="retry">从本次快照重跑</button>`:''}
+      ${canCancel?`<button type="button" class="button ghost small sp-danger" data-sp-tl-action="cancel">取消运行</button>`:''}
+      <button type="button" class="button ghost small" data-sp-tl-action="back-to-plan">返回计划</button>
+    </div>
+  </section>`;
+}
+function spTimelineHTML(ledger,run,opts={}){
+  const parts=[];
+  parts.push(spTimelineLedgerSummaryHTML(ledger));
+  parts.push(spTimelineSnapshotHTML(ledger));
+  parts.push(`<section class="sp-tl-section" aria-label="用量汇总">
+    <h3 class="sp-tl-h3">聚合用量</h3>
+    ${spUsageSummaryHTML(run?.usage||ledger?.usage)}
+    ${run?`<span class="sp-hint">工具调用 ${Number(run.toolCalls)||0} 次</span>`:''}
+  </section>`);
+  if(!ledger?.runId&&!run){
+    const hint=ledger?.status==='skipped'?'本次运行在调度阶段被跳过，没有创建执行运行。':ledger?.status==='queued'?'本次运行正在排队，创建执行运行后会显示节点时间线。':'执行运行尚未创建，稍后可刷新查看节点时间线。';
+    parts.push(spRenderState('empty',{title:'暂无节点执行记录',message:hint}));
+    return parts.join('');
+  }
+  if(opts.runError){
+    parts.push(spRenderState('error',{title:'节点详情加载失败',message:opts.runError,actionHtml:'<button type="button" class="button ghost small" data-sp-tl-action="refresh">重新加载</button>'}));
+    return parts.join('');
+  }
+  if(!run){
+    parts.push(spRenderState('loading',{title:'正在加载节点详情…',message:'正在获取节点状态、日志和产物。'}));
+    return parts.join('');
+  }
+  const cause=spTimelineCause(ledger,run);
+  const items=spTimelineNodeOrder(ledger,run);
+  const ctx={run,ledger,root:cause.root,blocked:cause.blocked};
+  parts.push(`<section class="sp-tl-section" aria-label="节点时间线">
+    <div class="sp-tl-section-head"><h3 class="sp-tl-h3">节点时间线</h3><span class="sp-hint">${items.length} 个节点 · 按执行顺序</span></div>
+    <div class="sp-tl-nodes">${items.length?items.map(item=>spTimelineNodeHTML(item,ctx)).join(''):spRenderState('empty',{title:'流程没有节点',message:'冻结快照中的工作流未配置节点。'})}</div>
+  </section>`);
+  return parts.join('');
 }
 
 function spFindPlan(id){
@@ -1593,7 +1842,7 @@ async function spSubmitManualRun(e){
 
 function spSyncModalBody(){
   if(typeof document==='undefined'||!document.body)return;
-  const any=['schedulePlanDialog','schedulePlanManualDialog','schedulePlanHistoryDialog'].some(id=>{
+  const any=['schedulePlanDialog','schedulePlanManualDialog','schedulePlanHistoryDialog','schedulePlanTimelineDialog'].some(id=>{
     const el=spEl(id);
     return !!(el&&!el.hidden);
   });
@@ -1765,6 +2014,7 @@ async function spCancelRun(runId,planId){
 }
 function spOpenRun(runId){
   if(!runId)return;
+  spForceCloseSchedulePlanTimeline({restoreRoute:false});
   spForceCloseSchedulePlanHistory();
   spForceCloseSchedulePlanManual();
   spForceCloseSchedulePlanForm();
@@ -1772,6 +2022,314 @@ function spOpenRun(runId){
   if(typeof showRunDetail==='function')showRunDetail(runId);
 }
 
+function spSetTimelineNotice(message,tone='info'){
+  const el=spEl('spTimelineNotice');
+  if(!el)return;
+  const noticeTone=tone||'info';
+  if(!message){el.hidden=true;el.textContent='';el.className='sp-notice';return;}
+  el.hidden=false;el.textContent=message;el.className=`sp-notice is-${noticeTone}`;
+}
+function spTimelineBusyLabel(busy){
+  return busy==='retry'?'正在从冻结快照创建新的运行…':busy==='cancel'?'正在请求取消运行…':busy==='approve'?'正在提交批准…':busy==='reject'?'正在提交打回…':busy==='refresh'?'正在刷新时间线…':'';
+}
+function renderSchedulePlanTimeline(){
+  const tl=spState.timeline;
+  const title=spEl('schedulePlanTimelineTitle');
+  const body=spEl('spTimelineBody');
+  if(!title||!body)return;
+  if(!tl){title.textContent='运行时间线';body.innerHTML='';spSetTimelineNotice('');return;}
+  const ledger=tl.ledger;
+  const planName=(ledger&&(ledger.planName||(ledger.planSnapshot&&ledger.planSnapshot.name)))||tl.planName||tl.planId||'计划运行';
+  title.textContent=`运行时间线 · ${planName}`;
+  if(!ledger){
+    if(tl.forbidden){
+      body.innerHTML=spRenderState('forbidden',{title:'没有权限查看运行时间线',message:tl.error||'当前账号无权查看该计划运行。',actionHtml:''});
+      return;
+    }
+    if(tl.error){
+      body.innerHTML=spRenderState('error',{title:'运行时间线加载失败',message:tl.error,actionHtml:'<button type="button" class="button ghost small" data-sp-tl-action="refresh">重新加载</button>'});
+      return;
+    }
+    body.innerHTML=spRenderState('loading',{title:'正在加载运行时间线…',message:'正在获取计划运行快照、节点状态、日志和产物。'});
+    return;
+  }
+  const busyLabel=spTimelineBusyLabel(tl.busy);
+  body.innerHTML=spTimelineHTML(ledger,tl.run,{runError:tl.runError});
+  if(busyLabel)body.querySelectorAll('[data-sp-tl-action="retry"],[data-sp-tl-action="cancel"],[data-sp-tl-action="approve"],[data-sp-tl-action="reject"]').forEach(btn=>{btn.disabled=true;btn.setAttribute('aria-busy','true')});
+}
+function spTimelineIsActive(ledger){
+  if(!ledger)return false;
+  if(spRunTerminal(ledger.status)||ledger.status==='cancelling')return false;
+  return ['pending','running','waiting_approval','retrying','queued'].includes(String(ledger.status||''));
+}
+function spScheduleTimelinePoll(){
+  const tl=spState.timeline;
+  if(!tl)return;
+  if(tl.pollTimer){clearTimeout(tl.pollTimer);tl.pollTimer=null;}
+  if(!spTimelineIsActive(tl.ledger)||tl.busy)return;
+  if(typeof document!=='undefined'&&document.hidden)return;
+  tl.pollTimer=setTimeout(()=>{
+    tl.pollTimer=null;
+    if(spState.timeline===tl&&!tl.busy)void spLoadTimeline({silent:true});
+  },3000);
+}
+async function spLoadTimeline(opts={}){
+  const tl=spState.timeline;
+  if(!tl||!tl.runId)return;
+  const seq=(tl.seq||0)+1;
+  tl.seq=seq;
+  tl.loading=true;
+  if(!opts.silent){tl.error='';tl.forbidden=false;}
+  renderSchedulePlanTimeline();
+  try{
+    const url=tl.planId
+      ?`/api/schedule-plans/${encodeURIComponent(tl.planId)}/runs/${encodeURIComponent(tl.runId)}`
+      :`/api/schedule-plan-runs/${encodeURIComponent(tl.runId)}`;
+    const ledger=await api(url,{silent:true});
+    if(spState.timeline!==tl||tl.seq!==seq)return;
+    tl.loading=false;tl.error='';tl.forbidden=false;
+    tl.planId=ledger.planId||tl.planId;
+    tl.ledger=ledger;
+    tl.planName=ledger.planName||(ledger.planSnapshot&&ledger.planSnapshot.name)||tl.planName||'';
+    const runId=String(ledger.runId||'');
+    tl.runError='';
+    if(runId){
+      try{
+        const run=await api(`/api/runs/${encodeURIComponent(runId)}`,{silent:true});
+        if(spState.timeline!==tl||tl.seq!==seq)return;
+        let logs=Array.isArray(run.logs)?run.logs:[];
+        if(!logs.length){
+          const wfNodes=ledger.planSnapshot&&ledger.planSnapshot.workflowSnapshot&&Array.isArray(ledger.planSnapshot.workflowSnapshot.nodes)?ledger.planSnapshot.workflowSnapshot.nodes:[];
+          const nodeIds=[...new Set([...wfNodes.map(n=>n&&n.id).filter(Boolean),...Object.keys(run.nodes||{})])];
+          if(nodeIds.length){
+            const pages=await Promise.all(nodeIds.map(nodeId=>api(`/api/runs/${encodeURIComponent(runId)}/logs?limit=100&nodeId=${encodeURIComponent(nodeId)}`,{silent:true}).then(page=>Array.isArray(page&&page.logs)?page.logs:[]).catch(()=>[])));
+            logs=pages.flat();
+          }else{
+            const page=await api(`/api/runs/${encodeURIComponent(runId)}/logs?limit=200`,{silent:true}).catch(()=>null);
+            logs=Array.isArray(page&&page.logs)?page.logs:[];
+          }
+        }
+        if(spState.timeline!==tl||tl.seq!==seq)return;
+        tl.run={...run,logs};
+      }catch(runErr){
+        if(spState.timeline!==tl||tl.seq!==seq)return;
+        tl.run=null;
+        tl.runError=spIsForbidden(runErr)?'没有权限查看关联的运行详情，节点日志与产物不可用。':(spApiError(runErr)||'加载关联运行失败');
+      }
+    }else{
+      tl.run=null;
+    }
+    renderSchedulePlanTimeline();
+    spScheduleTimelinePoll();
+  }catch(err){
+    if(spState.timeline!==tl||tl.seq!==seq)return;
+    tl.loading=false;
+    if(opts.silent&&tl.ledger){spScheduleTimelinePoll();return;}
+    tl.forbidden=spIsForbidden(err);
+    tl.error=spApiError(err)||'加载运行时间线失败';
+    renderSchedulePlanTimeline();
+  }
+}
+function spOpenSchedulePlanTimeline(planId,runId,opts={}){
+  if(!runId)return;
+  const existing=spState.timeline;
+  if(existing&&existing.runId===runId&&existing.planId===(planId||'')&&!existing.closed){
+    renderSchedulePlanTimeline();
+    if(!opts.skipLoad)void spLoadTimeline({silent:!!existing.ledger});
+    return;
+  }
+  spForceCloseSchedulePlanHistory();
+  spForceCloseSchedulePlanManual();
+  spForceCloseSchedulePlanForm();
+  if(existing&&existing.pollTimer){clearTimeout(existing.pollTimer);existing.pollTimer=null;}
+  spState.timeline={seq:0,planId:planId||'',runId:String(runId),planName:'',ledger:null,run:null,loading:true,error:'',forbidden:false,runError:'',busy:'',pollTimer:null};
+  const dialog=spEl('schedulePlanTimelineDialog');
+  if(dialog){
+    dialog.hidden=false;dialog.setAttribute('aria-hidden','false');
+    const panel=dialog.querySelector('.sp-dialog');if(panel&&typeof panel.focus==='function')panel.focus({preventScroll:true});
+  }
+  spSyncModalBody();
+  spSetTimelineNotice('');
+  if(!opts.fromRoute&&typeof location!=='undefined'&&typeof history!=='undefined'&&history.pushState){
+    const hash=`#/schedulePlans/runs/${encodeURIComponent(runId)}`;
+    if(location.hash!==hash)history.pushState(null,'',hash);
+  }
+  renderSchedulePlanTimeline();
+  void spLoadTimeline();
+}
+function spOpenSchedulePlanTimelineByRunId(runId,opts={}){
+  spOpenSchedulePlanTimeline('',runId,{...opts,fromRoute:true});
+}
+function spForceCloseSchedulePlanTimeline(opts={}){
+  const tl=spState.timeline;
+  if(tl&&tl.pollTimer){clearTimeout(tl.pollTimer);tl.pollTimer=null;}
+  if(tl)tl.closed=true;
+  spState.timeline=null;
+  const dialog=spEl('schedulePlanTimelineDialog');
+  if(dialog){dialog.hidden=true;dialog.setAttribute('aria-hidden','true');}
+  spSetTimelineNotice('');
+  spSyncModalBody();
+  if(opts.restoreRoute!==false&&typeof location!=='undefined'&&location.hash.startsWith('#/schedulePlans/runs/')){
+    if(typeof history!=='undefined'&&history.replaceState)history.replaceState(null,'','#/schedulePlans');
+  }
+}
+function closeSchedulePlanTimelineForRoute(){
+  const tl=spState.timeline;
+  if(tl)spForceCloseSchedulePlanTimeline({restoreRoute:false});
+}
+function spReturnToPlanFromTimeline(){
+  const planId=spState.timeline&&spState.timeline.planId||'';
+  spForceCloseSchedulePlanTimeline({restoreRoute:false});
+  if(typeof switchView==='function'&&activeViewName()!=='schedulePlans'){
+    switchView('schedulePlans');
+  }else{
+    if(typeof history!=='undefined'&&history.replaceState)history.replaceState(null,'','#/schedulePlans');
+    if(typeof openSchedulePlansView==='function')openSchedulePlansView();
+  }
+  if(planId&&typeof spRefreshLatestForPlan==='function')void spRefreshLatestForPlan(planId);
+}
+async function spTimelineCancel(){
+  const tl=spState.timeline;
+  if(!tl||!tl.ledger||tl.busy)return;
+  if(typeof afConfirm==='function'){
+    const ok=await afConfirm({title:'取消运行',message:'确定取消这次计划运行？正在执行的节点会被中止。',confirmText:'取消运行',danger:true,isDanger:true});
+    if(!ok)return;
+  }
+  if(spState.timeline!==tl||!spState.timeline.ledger)return;
+  tl.busy='cancel';
+  spSetTimelineNotice(spTimelineBusyLabel('cancel'),'info');
+  renderSchedulePlanTimeline();
+  try{
+    const saved=await api(`/api/schedule-plans/${encodeURIComponent(tl.planId)}/runs/${encodeURIComponent(tl.runId)}/cancel`,{method:'POST',body:'{}'});
+    if(spState.timeline!==tl)return;
+    tl.busy='';
+    if(saved&&saved.id)tl.ledger={...tl.ledger,...saved};
+    spSetTimelineNotice('已请求取消运行，稍后刷新查看最新状态。','success');
+    spToast('已请求取消运行','ok');
+    renderSchedulePlanTimeline();
+    void spLoadTimeline({silent:true});
+    if(tl.planId&&typeof spRefreshLatestForPlan==='function')void spRefreshLatestForPlan(tl.planId);
+  }catch(err){
+    if(spState.timeline!==tl)return;
+    tl.busy='';
+    const message=spIsForbidden(err)?`无权限取消运行：${spApiError(err)||'当前账号没有权限'}`:`取消运行失败：${spApiError(err)||'请求失败'}`;
+    spSetTimelineNotice(message,'error');
+    renderSchedulePlanTimeline();
+    if(spIsRevisionConflict(err))void spLoadTimeline({silent:true});
+  }
+}
+async function spTimelineRetry(){
+  const tl=spState.timeline;
+  if(!tl||!tl.ledger||tl.busy||tl.ledger.status!=='failed')return;
+  if(typeof afConfirm==='function'){
+    const ok=await afConfirm({title:'从本次快照重跑',message:'将使用这次失败运行冻结的计划快照创建一个新的手动运行，原失败记录保持不变。',confirmText:'重跑',danger:false});
+    if(!ok)return;
+  }
+  if(spState.timeline!==tl||!spState.timeline.ledger)return;
+  tl.busy='retry';
+  spSetTimelineNotice(spTimelineBusyLabel('retry'),'info');
+  renderSchedulePlanTimeline();
+  const idempotencyKey=`timeline-retry-${tl.ledger.id}-${Date.now()}-${Math.random().toString(36).slice(2,10)}`;
+  const sourcePlanId=tl.planId;
+  try{
+    const created=await api(`/api/schedule-plans/${encodeURIComponent(tl.planId)}/runs/${encodeURIComponent(tl.runId)}/retry`,{method:'POST',body:JSON.stringify({idempotencyKey})});
+    if(spState.timeline!==tl)return;
+    tl.busy='';
+    spToast('已从冻结快照创建新的运行','ok');
+    if(sourcePlanId&&typeof spRefreshLatestForPlan==='function')void spRefreshLatestForPlan(sourcePlanId);
+    if(created&&created.id){
+      if(typeof history!=='undefined'&&history.replaceState)history.replaceState(null,'',`#/schedulePlans/runs/${encodeURIComponent(created.id)}`);
+      spOpenSchedulePlanTimeline(sourcePlanId,created.id,{fromRoute:true});
+    }else{
+      void spLoadTimeline({silent:true});
+    }
+  }catch(err){
+    if(spState.timeline!==tl)return;
+    tl.busy='';
+    let message;
+    if(spIsForbidden(err))message=`无权限重跑计划运行：${spApiError(err)||'当前账号没有权限'}`;
+    else if(spIsRevisionConflict(err)||err&&err.status===409)message=`无法重跑该运行：${spApiError(err)||'运行状态不允许重跑'}`;
+    else message=`从快照重跑失败：${spApiError(err)||'请求失败'}`;
+    spSetTimelineNotice(message,'error');
+    renderSchedulePlanTimeline();
+  }
+}
+async function spTimelineApproval(nodeId,decision){
+  const tl=spState.timeline;
+  if(!tl||!tl.ledger||!nodeId||tl.busy)return;
+  const runId=String(tl.ledger.runId||tl.run&&tl.run.id||'');
+  if(!runId){spSetTimelineNotice('该计划运行尚未创建关联执行，无法提交确认。','warn');return;}
+  let reason='';
+  if(decision==='reject'){
+    if(typeof afPrompt==='function'){
+      const input=await afPrompt({title:'打回返工',message:'请输入打回原因：',defaultValue:'验证未通过，请修复后重新提交'});
+      if(input===null||input===undefined)return;
+      reason=String(input).trim();
+      if(!reason){spSetTimelineNotice('打回返工需要填写原因。','warn');renderSchedulePlanTimeline();return;}
+    }else{
+      reason='验证未通过，请修复后重新提交';
+    }
+  }
+  if(spState.timeline!==tl)return;
+  tl.busy=decision==='approve'?'approve':'reject';
+  spSetTimelineNotice(spTimelineBusyLabel(tl.busy),'info');
+  renderSchedulePlanTimeline();
+  try{
+    const body=decision==='approve'?{nodeId}:{nodeId,reason};
+    await api(`/api/runs/${encodeURIComponent(runId)}/${decision}`,{method:'POST',body:JSON.stringify(body)});
+    if(spState.timeline!==tl)return;
+    tl.busy='';
+    spToast(decision==='approve'?'已批准该步骤':'已打回返工','ok');
+    spSetTimelineNotice(decision==='approve'?'已批准，节点将继续执行。':'已打回返工，节点将按配置返工。','success');
+    renderSchedulePlanTimeline();
+    void spLoadTimeline({silent:true});
+    if(tl.planId&&typeof spRefreshLatestForPlan==='function')void spRefreshLatestForPlan(tl.planId);
+  }catch(err){
+    if(spState.timeline!==tl)return;
+    tl.busy='';
+    const actionLabel=decision==='approve'?'批准':'打回';
+    let message;
+    if(spIsForbidden(err))message=`无权限${actionLabel}该步骤：${spApiError(err)||'只有具备权限的成员可以操作'}`;
+    else if(spIsRevisionConflict(err))message=`节点状态已变化，正在刷新：${spApiError(err)||''}`;
+    else message=`${actionLabel}失败：${spApiError(err)||'请求失败'}`;
+    spSetTimelineNotice(message,'error');
+    renderSchedulePlanTimeline();
+    if(spIsRevisionConflict(err))void spLoadTimeline({silent:true});
+  }
+}
+function spHandleTimelineClick(e){
+  const target=e&&e.target;
+  if(!target||typeof target.closest!=='function')return;
+  const closeEl=target.closest('[data-sp-close]');
+  if(closeEl){
+    e.preventDefault();
+    if(closeEl.dataset.spClose==='timeline'){
+      spForceCloseSchedulePlanTimeline();
+      if(typeof history!=='undefined'&&history.replaceState&&activeViewName()==='schedulePlans')history.replaceState(null,'','#/schedulePlans');
+    }
+    return;
+  }
+  const btn=target.closest('[data-sp-tl-action]');
+  if(btn){
+    if(btn.disabled)return;
+    const action=String(btn.dataset.spTlAction||'');
+    e.preventDefault();
+    if(action==='close'){spForceCloseSchedulePlanTimeline();return;}
+    if(action==='back-to-plan'){spReturnToPlanFromTimeline();return;}
+    if(action==='refresh'){void spLoadTimeline({silent:!!spState.timeline?.ledger});return;}
+    if(action==='open-run'){const id=btn.dataset.runId||spState.timeline?.ledger?.runId||'';spOpenRun(id);return;}
+    if(action==='cancel'){void spTimelineCancel();return;}
+    if(action==='retry'){void spTimelineRetry();return;}
+    if(action==='approve'){void spTimelineApproval(btn.dataset.nodeId||'','approve');return;}
+    if(action==='reject'){void spTimelineApproval(btn.dataset.nodeId||'','reject');return;}
+    return;
+  }
+  const nodeBtn=target.closest('[data-tl-node]');
+  if(nodeBtn&&target.closest('.sp-tl-node-head')){
+    const article=nodeBtn;
+    if(article&&article.dataset.expandable==='1')article.classList.toggle('is-expanded');
+  }
+}
 function spHandleViewClick(e){
   const target=e&&e.target;
   if(!target||typeof target.closest!=='function')return;
@@ -1791,6 +2349,7 @@ function spHandleViewClick(e){
   if(action==='new-plan'){e.preventDefault();void openSchedulePlanForm(null);return;}
   if(action==='clear-filters'){e.preventDefault();spClearFilters();return;}
   if(action==='open-run'){e.preventDefault();spOpenRun(btn.dataset.runId||'');return;}
+  if(action==='open-timeline'){e.preventDefault();spOpenSchedulePlanTimeline(btn.dataset.planId||spState.historyPlan?.id||'',btn.dataset.runId||'');return;}
   if(action==='add-param'){e.preventDefault();spAddParameterRow();spState.formDirty=true;return;}
   if(action==='remove-param'){
     e.preventDefault();
@@ -1815,6 +2374,8 @@ function spHandleViewClick(e){
 }
 function spHandleKeydown(e){
   if(!e||e.key!=='Escape')return;
+  const timelineDialog=spEl('schedulePlanTimelineDialog');
+  if(timelineDialog&&!timelineDialog.hidden){e.preventDefault();spForceCloseSchedulePlanTimeline();if(typeof history!=='undefined'&&history.replaceState&&activeViewName()==='schedulePlans')history.replaceState(null,'','#/schedulePlans');return;}
   const historyDialog=spEl('schedulePlanHistoryDialog');
   if(historyDialog&&!historyDialog.hidden){e.preventDefault();spForceCloseSchedulePlanHistory();return;}
   const manualDialog=spEl('schedulePlanManualDialog');
@@ -1829,6 +2390,10 @@ function spInitSchedulePlans(){
   if(view){
     view.addEventListener('click',spHandleViewClick);
   }
+  document.addEventListener('click',e=>{
+    const timelineDialog=spEl('schedulePlanTimelineDialog');
+    if(timelineDialog&&!timelineDialog.hidden&&e&&e.target&&timelineDialog.contains(e.target))spHandleTimelineClick(e);
+  });
   const newBtn=spEl('newSchedulePlan');
   if(newBtn)newBtn.addEventListener('click',()=>{void openSchedulePlanForm(null)});
   const refreshBtn=spEl('refreshSchedulePlans');
@@ -1910,6 +2475,7 @@ function resetSchedulePlansForProject(){
   spForceCloseSchedulePlanForm();
   spForceCloseSchedulePlanManual();
   spForceCloseSchedulePlanHistory();
+  spForceCloseSchedulePlanTimeline({restoreRoute:false});
   spState.seq=(spState.seq||0)+1;
   spState.project=String(state?.projectFilter||'');
   spState.items=[];
