@@ -148,8 +148,12 @@ func PreviewBuildPrompt(contract *PreviewContract) string {
 
 func previewSuccessSinks(wf WorkflowDefinition) []string {
 	outgoing := map[string]bool{}
+	planRun := wf.SchedulePlanInputs != nil
 	for _, edge := range wf.Edges {
-		if !EdgeRunsOnSuccess(edge) && !EdgeRunsAlways(edge) {
+		// Legacy workflows keep their original preview sink semantics. New
+		// always/bypass edges only affect routing (and preview attachment) for
+		// schedule plan runs.
+		if !EdgeRunsOnSuccess(edge) && !(planRun && EdgeRunsAlways(edge)) {
 			continue
 		}
 		outgoing[edge.Source] = true

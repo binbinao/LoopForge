@@ -407,7 +407,7 @@
         <div class="sp-dialog sp-plan-dialog" role="dialog" aria-modal="true" aria-labelledby="schedulePlanDialogTitle" tabindex="-1">
           <div class="sp-dialog-head">
             <div><p class="eyebrow">计划</p><h2 id="schedulePlanDialogTitle">新建计划</h2></div>
-            <button type="button" class="button ghost hui-icon-button" data-sp-close="plan-form" aria-label="关闭新建计划">×</button>
+            <button type="button" class="hui-icon-btn sp-dialog-close" data-sp-close="plan-form" aria-label="关闭新建计划"><svg class="agent-icon harness-icon" data-icon="close" width="16" height="16" aria-hidden="true" focusable="false"></svg></button>
           </div>
           <form id="schedulePlanForm" class="sp-form" novalidate>
             <div id="schedulePlanFormNotice" class="sp-form-notice" role="alert" hidden></div>
@@ -465,7 +465,7 @@
         <div class="sp-dialog sp-manual-dialog" role="dialog" aria-modal="true" aria-labelledby="schedulePlanManualTitle" tabindex="-1">
           <div class="sp-dialog-head">
             <div><p class="eyebrow">手动运行</p><h2 id="schedulePlanManualTitle">立即运行</h2><p id="schedulePlanManualDesc" class="sp-hint">手动运行会立即创建一次计划运行；幂等键在本次弹窗内保持不变，重复提交不会重复创建。</p></div>
-            <button type="button" class="button ghost hui-icon-button" data-sp-close="manual-run" aria-label="关闭手动运行">×</button>
+            <button type="button" class="hui-icon-btn sp-dialog-close" data-sp-close="manual-run" aria-label="关闭手动运行"><svg class="agent-icon harness-icon" data-icon="close" width="16" height="16" aria-hidden="true" focusable="false"></svg></button>
           </div>
           <form id="schedulePlanManualForm" class="sp-form" novalidate>
             <div id="spManualNotice" class="sp-form-notice" role="alert" hidden></div>
@@ -481,7 +481,7 @@
         <div class="sp-dialog sp-history-dialog" role="dialog" aria-modal="true" aria-labelledby="schedulePlanHistoryTitle" tabindex="-1">
           <div class="sp-dialog-head">
             <div><p class="eyebrow">计划运行历史</p><h2 id="schedulePlanHistoryTitle">运行历史</h2></div>
-            <button type="button" class="button ghost hui-icon-button" data-sp-close="history" aria-label="关闭运行历史">×</button>
+            <button type="button" class="hui-icon-btn sp-dialog-close" data-sp-close="history" aria-label="关闭运行历史"><svg class="agent-icon harness-icon" data-icon="close" width="16" height="16" aria-hidden="true" focusable="false"></svg></button>
           </div>
           <div class="sp-history-toolbar">
             <label class="sp-filter"><span>状态</span><select id="spHistoryStatus" class="select" aria-label="按运行状态筛选"><option value="">全部状态</option><option value="pending">等待调度</option><option value="running">运行中</option><option value="waiting_approval">待确认</option><option value="retrying">重试中</option><option value="queued">排队中</option><option value="cancelling">取消中</option><option value="succeeded">成功</option><option value="failed">失败</option><option value="cancelled">已取消</option><option value="skipped">已跳过</option></select></label>
@@ -500,7 +500,7 @@
         <div class="sp-dialog sp-timeline-dialog" role="dialog" aria-modal="true" aria-labelledby="schedulePlanTimelineTitle" tabindex="-1">
           <div class="sp-dialog-head">
             <div><p class="eyebrow">计划运行时间线</p><h2 id="schedulePlanTimelineTitle">运行时间线</h2></div>
-            <button type="button" class="button ghost hui-icon-button" data-sp-close="timeline" aria-label="关闭运行时间线">×</button>
+            <button type="button" class="hui-icon-btn sp-dialog-close" data-sp-close="timeline" aria-label="关闭运行时间线"><svg class="agent-icon harness-icon" data-icon="close" width="16" height="16" aria-hidden="true" focusable="false"></svg></button>
           </div>
           <div id="spTimelineNotice" class="sp-notice" role="status" hidden></div>
           <div id="spTimelineBody" class="sp-timeline-body" aria-live="polite"></div>

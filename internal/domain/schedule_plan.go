@@ -207,6 +207,13 @@ func NormalizeAndValidateSchedulePlan(p *SchedulePlan) error {
 			}
 			param.Secret = true
 			param.SecretRef = ref
+			secretName, ok := SchedulePlanSecretName(ref)
+			if !ok {
+				return fmt.Errorf("参数 %s 的秘密引用格式无效", param.Name)
+			}
+			if err := ValidateProjectCredentialVariable(secretName); err != nil {
+				return fmt.Errorf("参数 %s 的秘密引用名称无效或由沙箱保留", param.Name)
+			}
 			if param.Default != "" && param.Default != ref {
 				return fmt.Errorf("参数 %s 是秘密参数，不能填写明文默认值", param.Name)
 			}

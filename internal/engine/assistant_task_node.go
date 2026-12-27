@@ -13,16 +13,11 @@ import (
 	"agentflow/internal/repo"
 )
 
-func (e *Engine) executeAssistantTaskNode(ctx context.Context, runID string, lease domain.Run, wf domain.WorkflowDefinition, node domain.WorkflowNode, attempt, generation int, failNode func(error, bool), lang locale.Language) {
-	_, planSecrets, resolveErr := resolvePlanRuntimeValues(wf)
+func (e *Engine) executeAssistantTaskNode(ctx context.Context, runID string, lease domain.Run, wf domain.WorkflowDefinition, node domain.WorkflowNode, planSecrets map[string]string, attempt, generation int, failNode func(error, bool), lang locale.Language) {
 	fail := func(err error) {
 		if err != nil {
 			failNode(redactPlanError(err, planSecrets), false)
 		}
-	}
-	if resolveErr != nil {
-		fail(resolveErr)
-		return
 	}
 	if err := domain.ValidateAssistantTaskNode(node); err != nil {
 		fail(err)

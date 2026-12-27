@@ -881,7 +881,7 @@ func (h *schedulePlansHandlers) fetchActionPlan(c *gin.Context, id string, write
 
 func (h *schedulePlansHandlers) schedulePlanEnabled(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
-	if c.Request.Method != http.MethodPost && c.Request.Method != http.MethodPatch {
+	if c.Request.Method != http.MethodPost {
 		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法"))
 		return
 	}
@@ -898,13 +898,6 @@ func (h *schedulePlansHandlers) schedulePlanEnabled(c *gin.Context) {
 	if apiErr != nil {
 		writeSchedulePlanAPIError(c, apiErr)
 		return
-	}
-	path := strings.TrimSuffix(c.FullPath(), "/")
-	switch {
-	case strings.HasSuffix(path, "/enable"):
-		enabled, hasEnabled = true, true
-	case strings.HasSuffix(path, "/disable"):
-		enabled, hasEnabled = false, true
 	}
 	if !hasEnabled {
 		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusBadRequest, "enabled_required", "必须提供 enabled"))
@@ -932,7 +925,7 @@ func (h *schedulePlansHandlers) schedulePlanEnabled(c *gin.Context) {
 }
 
 func (h *schedulePlansHandlers) archiveSchedulePlan(c *gin.Context) {
-	if c.Request.Method != http.MethodPost && c.Request.Method != http.MethodPatch && c.Request.Method != http.MethodPut {
+	if c.Request.Method != http.MethodPost {
 		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法"))
 		return
 	}

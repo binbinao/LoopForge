@@ -230,17 +230,10 @@ func (h *assistantHandlers) redactAssistantTaskError(user domain.User, err error
 }
 
 func redactAssistantStructuredOutput(raw json.RawMessage, user domain.User, secrets []string) json.RawMessage {
-	text := string(raw)
-	text = redactAssistantSecrets(text, user)
-	text = maskProjectSecrets(text, secrets)
-	for _, secret := range assistantUserSecrets(user) {
-		escaped, err := json.Marshal(secret)
-		if err != nil {
-			continue
-		}
-		text = strings.ReplaceAll(text, strings.Trim(string(escaped), `"`), "[redacted]")
-	}
-	return json.RawMessage(text)
+	values := assistantUserSecrets(user)
+	values = append(values, secrets...)
+	redacted := domain.RedactJSON(raw, values)
+	return json.RawMessage(gitSecretRedactions.redact(string(redacted), domain.RedactedPlaceholder))
 }
 
 func assistantUserSecrets(user domain.User) []string {

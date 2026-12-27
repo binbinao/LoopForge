@@ -315,15 +315,11 @@ func (h *schedulePlansHandlers) triggerSchedulePlan(c *gin.Context) {
 }
 
 func (h *schedulePlansHandlers) schedulePlanRuns(c *gin.Context) {
-	planID := strings.TrimSpace(c.Param("id"))
-	switch c.Request.Method {
-	case http.MethodGet:
-		h.listSchedulePlanRuns(c, planID)
-	case http.MethodPost:
-		h.triggerSchedulePlan(c)
-	default:
+	if c.Request.Method != http.MethodGet {
 		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法"))
+		return
 	}
+	h.listSchedulePlanRuns(c, strings.TrimSpace(c.Param("id")))
 }
 
 func (h *schedulePlansHandlers) schedulePlanRun(c *gin.Context) {

@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -8,11 +10,35 @@ import (
 	"agentflow/internal/domain"
 )
 
-func TestBindSchedulePlanNodeRendersPromptRefsAndRedactsAuditSnapshot(t *testing.T) {
+func TestBindSchedulePlanNodeResolvesProjectCredentialAndRedactsAuditSnapshot(t *testing.T) {
 	const secretValue = "runtime-plan-secret-value"
-	t.Setenv("PLAN_TEST_TOKEN", secretValue)
+	const processEnvValue = "process-env-must-not-be-read"
+	t.Setenv("PLAN_TEST_TOKEN", processEnvValue)
+	t.Setenv("AGENTFLOW_PROJECT_CREDENTIAL_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	e, st := cvEEngine(t)
+	if err := st.PutUser(domain.User{LoginName: "plan-secret-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	owner, _ := st.UserByLoginName("plan-secret-owner")
+	if err := st.PutUser(domain.User{LoginName: "plan-secret-outsider"}); err != nil {
+		t.Fatal(err)
+	}
+	outsider, _ := st.UserByLoginName("plan-secret-outsider")
+	project := domain.Project{ID: "plan-secret-project", Name: "Plan secrets", OwnerID: owner.ID}
+	if err := st.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	const credentialID = "plan-secret-credential"
+	credentialValue := secretValue
+	if _, err := st.SaveProjectCredential(t.Context(), project.ID, credentialID, true, domain.ProjectCredentialInput{
+		Name: "Plan secret", Kind: domain.ProjectCredentialToken,
+		Fields: []domain.ProjectCredentialVariableInput{{Name: "PLAN_TEST_TOKEN", Value: &credentialValue}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	wf := domain.WorkflowDefinition{
-		ID: "wf-plan", SchedulePlanInputs: &domain.SchedulePlanRunInputs{
+		ID: "wf-plan", ProjectID: project.ID, ProjectCredentialIDs: []string{credentialID},
+		SchedulePlanInputs: &domain.SchedulePlanRunInputs{
 			Parameters: map[string]string{"env": "prod", "token": "${secret:PLAN_TEST_TOKEN}"},
 			Definitions: []domain.SchedulePlanParameter{
 				{Name: "env", Type: "string", Required: true},
@@ -25,7 +51,9 @@ func TestBindSchedulePlanNodeRendersPromptRefsAndRedactsAuditSnapshot(t *testing
 		},
 	}
 	run := domain.Run{
-		ID: "plan-run", Nodes: map[string]*domain.NodeRun{
+		ID: "plan-run", WorkflowSnapshot: wf,
+		ExecutionContext: domain.TelemetryContext{ProjectID: project.ID, ResponsibleUserID: owner.ID},
+		Nodes: map[string]*domain.NodeRun{
 			"upstream": {NodeID: "upstream", Attempt: 1, Status: "succeeded", Output: "raw upstream",
 				StructuredOutput: json.RawMessage(`{"answer":"42"}`)},
 		},
@@ -40,12 +68,12 @@ func TestBindSchedulePlanNodeRendersPromptRefsAndRedactsAuditSnapshot(t *testing
 		TaskPrompt: "token={{ params.token }} env={{ params.env }}",
 		Parameters: map[string]string{"secret": "{{ params.token }}"},
 	}
-	bound, secrets, audit, err := (&Engine{}).bindSchedulePlanNode(wf, run, node)
+	bound, secrets, audit, err := e.bindSchedulePlanNode(context.Background(), wf, run, node)
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
-	if secrets["token"] != secretValue {
-		t.Fatalf("execution secrets = %+v", secrets)
+	if secrets["token"] != secretValue || strings.Contains(bound.Script, processEnvValue) {
+		t.Fatalf("execution secrets = %+v, script = %q", secrets, bound.Script)
 	}
 	if !strings.Contains(bound.Script, "prod") || !strings.Contains(bound.Script, secretValue) ||
 		!strings.Contains(bound.Script, "42") || !strings.Contains(bound.Script, ".agentflow/inputs/upstream/report.md") ||
@@ -67,8 +95,22 @@ func TestBindSchedulePlanNodeRendersPromptRefsAndRedactsAuditSnapshot(t *testing
 		Parameters:  map[string]string{"token": "${secret:UNSET_PLAN_TEST_TOKEN}"},
 		Definitions: []domain.SchedulePlanParameter{{Name: "token", Type: "string", Required: true, Secret: true, SecretRef: "${secret:UNSET_PLAN_TEST_TOKEN}"}},
 	}
-	if _, _, _, err := (&Engine{}).bindSchedulePlanNode(missing, run, node); err == nil {
+	if _, _, _, err := e.bindSchedulePlanNode(context.Background(), missing, run, node); err == nil {
 		t.Fatal("missing runtime secret must fail node binding")
+	}
+
+	unbound := wf
+	unbound.ProjectCredentialIDs = nil
+	unboundRun := run
+	unboundRun.WorkflowSnapshot = unbound
+	if _, _, _, err := e.bindSchedulePlanNode(context.Background(), unbound, unboundRun, node); err == nil || strings.Contains(err.Error(), processEnvValue) {
+		t.Fatalf("process environment must not resolve plan secrets: %v", err)
+	}
+
+	unauthorizedRun := run
+	unauthorizedRun.ExecutionContext.ResponsibleUserID = outsider.ID
+	if _, _, _, err := e.bindSchedulePlanNode(context.Background(), wf, unauthorizedRun, node); err == nil || !strings.Contains(err.Error(), "无权使用项目凭据") || strings.Contains(err.Error(), secretValue) {
+		t.Fatalf("unauthorized responsible user must not resolve project credentials: %v", err)
 	}
 }
 
@@ -201,7 +243,7 @@ func TestBindSchedulePlanNodeReadsExternalizedStructuredOutput(t *testing.T) {
 	}
 	run, _ = st.RunState(run.ID)
 	node := domain.WorkflowNode{ID: "worker", Type: "script", Script: "{{ nodes.upstream.outputs.answer }}"}
-	bound, _, _, err := e.bindSchedulePlanNode(wf, run, node)
+	bound, _, _, err := e.bindSchedulePlanNode(context.Background(), wf, run, node)
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}

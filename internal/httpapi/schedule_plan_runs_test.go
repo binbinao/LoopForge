@@ -200,7 +200,7 @@ func newPlanRunFixture(
 		configure(&opts)
 	}
 	svc := schedule.NewPlanService(st, launcher, opts)
-	server := NewWithNotificationsAndPlanService(st, eng, tracker.NewService(), "", "", notification.New(st), svc)
+	server := newWithNotifications(st, eng, tracker.NewService(), "", "", notification.New(st), nil, nil, nil, svc)
 	return &planRunFixture{
 		store: st, server: server, engine: eng, service: svc, launcher: launcher, clock: clock,
 		owner: owner, member: member, viewer: viewer, outsider: outsider, workflow: wf,
@@ -445,7 +445,7 @@ func TestSchedulePlanManualTriggerIsIdempotentAndUsesFrozenSnapshot(t *testing.T
 
 func TestSchedulePlanMissedGraceIsRecordedSkippedWithoutReplay(t *testing.T) {
 	f := newPlanRunFixture(t, func(opts *schedule.PlanServiceOptions) {
-		opts.CatchUpGrace = 30 * time.Second
+		opts.CatchUpGrace = 10 * time.Second
 	}, nil, nil)
 	plan := createPlanRunPlan(t, f, "grace-plan", nil)
 	plan = enablePlanRunPlan(t, f, plan.ID, plan.Revision)
@@ -453,33 +453,34 @@ func TestSchedulePlanMissedGraceIsRecordedSkippedWithoutReplay(t *testing.T) {
 		t.Fatal("enabled plan missing nextRunAt")
 	}
 	scheduledFor := plan.NextRunAt.UTC()
-	f.clock.Set(scheduledFor.Add(5 * time.Minute))
+	f.clock.Set(scheduledFor.Add(5*time.Minute - time.Second))
 
 	result, err := f.service.Tick(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Triggered != 0 || result.Skipped != 1 || result.Recovered != 0 || result.Failed != 0 {
+	if result.Triggered != 0 || result.Skipped != 10 || result.Recovered != 0 || result.Failed != 0 {
 		t.Fatalf("missed grace tick result = %+v", result)
 	}
 	if f.launcher.Calls() != 0 {
 		t.Fatalf("missed grace still launched a run: %d", f.launcher.Calls())
 	}
 	page := listPlanRuns(t, f, f.owner, plan.ID, http.StatusOK)
-	if page.Total != 1 || len(page.Items) != 1 {
+	if page.Total != 10 || len(page.Items) != 10 {
 		t.Fatalf("missed grace ledger = %+v", page)
 	}
-	ledger := page.Items[0]
-	if ledger.Status != domain.SchedulePlanRunStatusSkipped || ledger.SkipReason != domain.SchedulePlanRunSkipMissedGrace {
-		t.Fatalf("missed grace status/reason = %q/%q", ledger.Status, ledger.SkipReason)
-	}
-	if ledger.RunID != "" || ledger.FinishedAt == nil || ledger.ScheduledFor == nil || !ledger.ScheduledFor.Equal(scheduledFor) {
-		t.Fatalf("missed grace ledger fields = %+v", ledger)
+	for _, ledger := range page.Items {
+		if ledger.Status != domain.SchedulePlanRunStatusSkipped || ledger.SkipReason != domain.SchedulePlanRunSkipMissedGrace {
+			t.Fatalf("missed grace status/reason = %q/%q", ledger.Status, ledger.SkipReason)
+		}
+		if ledger.RunID != "" || ledger.FinishedAt == nil || ledger.ScheduledFor == nil || ledger.ScheduledFor.Before(scheduledFor) || ledger.ScheduledFor.After(scheduledFor.Add(4*time.Minute+30*time.Second)) {
+			t.Fatalf("missed grace ledger fields = %+v", ledger)
+		}
 	}
 	if _, err := f.service.Tick(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if page := listPlanRuns(t, f, f.owner, plan.ID, http.StatusOK); page.Total != 1 {
+	if page := listPlanRuns(t, f, f.owner, plan.ID, http.StatusOK); page.Total != 10 {
 		t.Fatalf("missed grace replayed on next tick: %+v", page)
 	}
 	runs := decodePlanResponse[struct {
@@ -487,6 +488,215 @@ func TestSchedulePlanMissedGraceIsRecordedSkippedWithoutReplay(t *testing.T) {
 	}](t, planRequestAuthed(t, f.server, f.owner, http.MethodGet, "/api/runs", nil), http.StatusOK)
 	if len(runs.Items) != 0 {
 		t.Fatalf("skipped plan run created normal runs: %+v", runs.Items)
+	}
+}
+
+func TestSchedulePlanMissedOccurrencesRecordedIndividuallyAndIdempotentAcrossRestart(t *testing.T) {
+	f, _ := newFakePlanRunFixture(t, func(opts *schedule.PlanServiceOptions) {
+		opts.CatchUpGrace = 10 * time.Second
+	})
+	plan := createPlanRunPlan(t, f, "multi-missed-plan", nil)
+	plan = enablePlanRunPlan(t, f, plan.ID, plan.Revision)
+	if plan.NextRunAt == nil {
+		t.Fatal("enabled plan missing nextRunAt")
+	}
+	scheduledFor := plan.NextRunAt.UTC()
+	f.clock.Set(scheduledFor.Add(2*time.Minute + 20*time.Second))
+
+	result, err := f.service.Tick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Triggered != 0 || result.Skipped != 5 || result.Recovered != 0 || result.Failed != 0 {
+		t.Fatalf("multi-missed tick result = %+v, want 5 skipped", result)
+	}
+	if f.launcher.Calls() != 0 {
+		t.Fatalf("multi-missed occurrences launched %d runs", f.launcher.Calls())
+	}
+	page := listPlanRuns(t, f, f.owner, plan.ID, http.StatusOK)
+	if page.Total != 5 || len(page.Items) != 5 {
+		t.Fatalf("multi-missed ledger total = %d items = %d, want 5", page.Total, len(page.Items))
+	}
+	byScheduled := make(map[string]domain.SchedulePlanRun, len(page.Items))
+	triggerKeys := make(map[string]bool, len(page.Items))
+	for _, ledger := range page.Items {
+		if ledger.Status != domain.SchedulePlanRunStatusSkipped || ledger.SkipReason != domain.SchedulePlanRunSkipMissedGrace {
+			t.Fatalf("missed ledger status/reason = %q/%q", ledger.Status, ledger.SkipReason)
+		}
+		if ledger.RunID != "" || ledger.FinishedAt == nil || ledger.ScheduledFor == nil {
+			t.Fatalf("missed ledger fields = %+v", ledger)
+		}
+		if triggerKeys[ledger.TriggerKey] {
+			t.Fatalf("duplicate trigger key %q", ledger.TriggerKey)
+		}
+		triggerKeys[ledger.TriggerKey] = true
+		byScheduled[ledger.ScheduledFor.UTC().Format(time.RFC3339Nano)] = ledger
+	}
+	for i := range 5 {
+		at := scheduledFor.Add(time.Duration(i) * 30 * time.Second)
+		if _, ok := byScheduled[at.Format(time.RFC3339Nano)]; !ok {
+			t.Fatalf("missing missed occurrence %s in %+v", at, page.Items)
+		}
+	}
+
+	restarted := schedule.NewPlanService(f.store, f.launcher, schedule.PlanServiceOptions{
+		InstanceID: "spr-scheduler-restarted", LeaseTTL: 30 * time.Second,
+		CatchUpGrace: 10 * time.Second, Now: f.clock.Now,
+	})
+	restartedResult, err := restarted.Tick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restartedResult.Skipped != 0 || restartedResult.Triggered != 0 {
+		t.Fatalf("restarted tick = %+v, want no replay", restartedResult)
+	}
+	if page := listPlanRuns(t, f, f.owner, plan.ID, http.StatusOK); page.Total != 5 {
+		t.Fatalf("restarted tick duplicated ledger rows: %+v", page)
+	}
+	if f.launcher.Calls() != 0 {
+		t.Fatalf("restarted tick launched %d runs", f.launcher.Calls())
+	}
+}
+
+func TestSchedulePlanCatchUpGraceBoundaryIncludesExactBoundary(t *testing.T) {
+	f, exec := newFakePlanRunFixture(t, func(opts *schedule.PlanServiceOptions) {
+		opts.CatchUpGrace = 60 * time.Second
+	})
+	plan := createPlanRunPlan(t, f, "grace-boundary-plan", map[string]any{"maxConcurrent": 20})
+	plan = enablePlanRunPlan(t, f, plan.ID, plan.Revision)
+	scheduledFor := plan.NextRunAt.UTC()
+	// Occurrences at +0s, +30s, and +60s are all within grace when the oldest
+	// occurrence is exactly at the grace boundary.
+	f.clock.Set(scheduledFor.Add(60 * time.Second))
+
+	result, err := f.service.Tick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Triggered != 3 || result.Skipped != 0 || result.Failed != 0 {
+		t.Fatalf("grace boundary tick result = %+v, want 3 triggered", result)
+	}
+	if started := exec.startedIDs(); len(started) != 3 {
+		t.Fatalf("grace boundary started = %d, want 3", len(started))
+	}
+	page := listPlanRuns(t, f, f.owner, plan.ID, http.StatusOK)
+	if page.Total != 3 || len(page.Items) != 3 {
+		t.Fatalf("grace boundary ledger total = %d items = %d, want 3", page.Total, len(page.Items))
+	}
+	wantScheduled := map[string]bool{
+		scheduledFor.Format(time.RFC3339Nano):                       true,
+		scheduledFor.Add(30 * time.Second).Format(time.RFC3339Nano): true,
+		scheduledFor.Add(60 * time.Second).Format(time.RFC3339Nano): true,
+	}
+	for _, ledger := range page.Items {
+		if ledger.ScheduledFor == nil || !wantScheduled[ledger.ScheduledFor.UTC().Format(time.RFC3339Nano)] {
+			t.Fatalf("unexpected grace boundary scheduledFor: %+v", ledger.ScheduledFor)
+		}
+		if ledger.Status == domain.SchedulePlanRunStatusSkipped {
+			t.Fatalf("within-grace occurrence was skipped: %+v", ledger)
+		}
+	}
+	if _, err := f.service.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if page := listPlanRuns(t, f, f.owner, plan.ID, http.StatusOK); page.Total != 3 {
+		t.Fatalf("next tick duplicated grace boundary rows: %+v", page)
+	}
+}
+
+func TestSchedulePlanCatchUpGraceBoundarySkipsOnlyBeyondGrace(t *testing.T) {
+	f, exec := newFakePlanRunFixture(t, func(opts *schedule.PlanServiceOptions) {
+		opts.CatchUpGrace = 60 * time.Second
+	})
+	plan := createPlanRunPlan(t, f, "grace-past-plan", map[string]any{"maxConcurrent": 20})
+	plan = enablePlanRunPlan(t, f, plan.ID, plan.Revision)
+	scheduledFor := plan.NextRunAt.UTC()
+	f.clock.Set(scheduledFor.Add(61 * time.Second))
+
+	result, err := f.service.Tick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Skipped != 1 || result.Triggered != 2 || result.Failed != 0 {
+		t.Fatalf("past grace tick result = %+v, want 1 skipped and 2 catch-up", result)
+	}
+	if started := exec.startedIDs(); len(started) != 2 {
+		t.Fatalf("past grace started = %d, want 2", len(started))
+	}
+	page := listPlanRuns(t, f, f.owner, plan.ID, http.StatusOK)
+	if page.Total != 3 {
+		t.Fatalf("past grace ledger total = %d, want 3", page.Total)
+	}
+	var missed, caughtUp int
+	for _, ledger := range page.Items {
+		if ledger.ScheduledFor == nil {
+			t.Fatalf("past grace ledger missing scheduledFor: %+v", ledger)
+		}
+		switch ledger.Status {
+		case domain.SchedulePlanRunStatusSkipped:
+			if ledger.SkipReason != domain.SchedulePlanRunSkipMissedGrace || !ledger.ScheduledFor.Equal(scheduledFor) {
+				t.Fatalf("unexpected skipped ledger = %+v", ledger)
+			}
+			missed++
+		default:
+			caughtUp++
+		}
+	}
+	if missed != 1 || caughtUp != 2 {
+		t.Fatalf("past grace ledger breakdown missed=%d caughtUp=%d, want 1/2", missed, caughtUp)
+	}
+}
+
+func TestSchedulePlanLongDowntimeEnumerationIsBoundedAndResumes(t *testing.T) {
+	f, _ := newFakePlanRunFixture(t, func(opts *schedule.PlanServiceOptions) {
+		opts.CatchUpGrace = time.Second
+	})
+	plan := createPlanRunPlan(t, f, "bounded-downtime-plan", map[string]any{"maxConcurrent": 20})
+	plan = enablePlanRunPlan(t, f, plan.ID, plan.Revision)
+	scheduledFor := plan.NextRunAt.UTC()
+	f.clock.Set(scheduledFor.Add(150*30*time.Second + 5*time.Second))
+
+	first, err := f.service.Tick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Skipped <= 0 || first.Skipped >= 151 || first.Triggered != 0 {
+		t.Fatalf("bounded first tick = %+v, want a bounded nonzero skip batch", first)
+	}
+	firstPage := decodePlanResponse[schedulePlanRunListPage](
+		t, planRequestAuthed(t, f.server, f.owner, http.MethodGet, "/api/schedule-plans/"+plan.ID+"/runs?limit=200", nil), http.StatusOK)
+	if firstPage.Total != first.Skipped {
+		t.Fatalf("bounded first tick ledger total = %d, want %d", firstPage.Total, first.Skipped)
+	}
+
+	second, err := f.service.Tick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Skipped != 151-first.Skipped || second.Triggered != 0 {
+		t.Fatalf("bounded second tick = %+v, want remaining %d skipped", second, 151-first.Skipped)
+	}
+	page := decodePlanResponse[schedulePlanRunListPage](
+		t, planRequestAuthed(t, f.server, f.owner, http.MethodGet, "/api/schedule-plans/"+plan.ID+"/runs?limit=200", nil), http.StatusOK)
+	if page.Total != 151 || len(page.Items) != 151 {
+		t.Fatalf("bounded resumed ledger total = %d items = %d, want 151", page.Total, len(page.Items))
+	}
+	seen := make(map[string]bool, 151)
+	for _, ledger := range page.Items {
+		if ledger.ScheduledFor == nil {
+			t.Fatalf("bounded ledger missing scheduledFor: %+v", ledger)
+		}
+		key := ledger.ScheduledFor.UTC().Format(time.RFC3339Nano)
+		if seen[key] {
+			t.Fatalf("bounded ledger duplicated occurrence %s", key)
+		}
+		seen[key] = true
+	}
+	if third, err := f.service.Tick(context.Background()); err != nil || third.Skipped != 0 || third.Triggered != 0 {
+		t.Fatalf("bounded third tick = %+v err=%v, want no replay", third, err)
+	}
+	if f.launcher.Calls() != 0 {
+		t.Fatalf("bounded downtime launched %d runs", f.launcher.Calls())
 	}
 }
 

@@ -41,6 +41,13 @@ func TestSchedulePlanValidationNormalizesAndNeverEchoesSecretDefaults(t *testing
 	if strings.Contains(err.Error(), plaintext) {
 		t.Fatalf("validation error leaked the secret: %v", err)
 	}
+
+	reserved := p
+	reserved.Parameters = []SchedulePlanParameter{{Name: "token", Type: "string", Secret: true, SecretRef: "${secret:AGENTFLOW_PROJECT_CREDENTIAL_KEY}"}}
+	err = NormalizeAndValidateSchedulePlan(&reserved)
+	if err == nil || strings.Contains(err.Error(), "AGENTFLOW_PROJECT_CREDENTIAL_KEY") {
+		t.Fatalf("reserved secret reference must be rejected without echoing the name: %v", err)
+	}
 }
 
 func TestSchedulePlanValidationRejectsInvalidTriggerAndWorkflowLimits(t *testing.T) {

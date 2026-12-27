@@ -43,7 +43,7 @@ func NotificationUsesAI(binding NotificationBinding) bool {
 	return false
 }
 func ValidateNotificationBinding(binding NotificationBinding) error {
-	return validateNotificationBindingBase(binding, binding.Scope)
+	return validateNotificationBindingBase(binding, binding.Scope, false)
 }
 
 // ValidateSchedulePlanNotificationBinding validates a plan-level binding.
@@ -53,10 +53,10 @@ func ValidateSchedulePlanNotificationBinding(binding NotificationBinding) error 
 	if binding.Scope != "" && binding.Scope != "run" {
 		return fmt.Errorf("计划通知触发范围无效")
 	}
-	return validateNotificationBindingBase(binding, "")
+	return validateNotificationBindingBase(binding, "", true)
 }
 
-func validateNotificationBindingBase(binding NotificationBinding, eventScope string) error {
+func validateNotificationBindingBase(binding NotificationBinding, eventScope string, allowCancelled bool) error {
 	if binding.WaitingPolicy != "" && binding.WaitingPolicy != "actionable" && binding.WaitingPolicy != "event" {
 		return fmt.Errorf("等待通知策略无效")
 	}
@@ -80,7 +80,7 @@ func validateNotificationBindingBase(binding NotificationBinding, eventScope str
 			return err
 		}
 	}
-	return validateNotificationEvents(binding.Events, eventScope)
+	return validateNotificationEvents(binding.Events, eventScope, allowCancelled)
 }
 
 // validateNotificationTemplate accepts only whitelisted {{variable}}
@@ -99,14 +99,14 @@ func validateNotificationTemplate(template string) error {
 }
 
 // validateNotificationEvents requires one to three distinct supported events;
-// run-scoped bindings cannot fire on waiting.
-func validateNotificationEvents(events []string, scope string) error {
+// run-scoped bindings cannot fire on waiting, and cancellation is plan-only.
+func validateNotificationEvents(events []string, scope string, allowCancelled bool) error {
 	if len(events) == 0 || len(events) > 3 {
 		return fmt.Errorf("请选择通知触发条件")
 	}
 	seen := map[string]bool{}
 	for _, event := range events {
-		supported := event == "succeeded" || event == "failed" || event == "waiting" || event == "cancelled"
+		supported := event == "succeeded" || event == "failed" || event == "waiting" || (allowCancelled && event == "cancelled")
 		if seen[event] || !supported || (scope == "run" && event == "waiting") {
 			return fmt.Errorf("不支持的通知触发条件")
 		}

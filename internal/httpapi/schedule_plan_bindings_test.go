@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -13,7 +14,9 @@ import (
 
 func TestSchedulePlanBindsParametersResolvesSecretAndExternalizesStructuredOutput(t *testing.T) {
 	const secretValue = "top-secret-plan-value"
-	t.Setenv("ASP_PLAN_TOKEN", secretValue)
+	const processEnvValue = "process-plan-token-must-not-be-read"
+	t.Setenv("ASP_PLAN_TOKEN", processEnvValue)
+	t.Setenv("AGENTFLOW_PROJECT_CREDENTIAL_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	schema := json.RawMessage(`{"type":"object","required":["answer"],"properties":{"answer":{"type":"string"}}}`)
 	node := domain.WorkflowNode{
 		ID: "summarize", Name: "Summarize", Type: "assistant_task", MaxAttempts: 1,
@@ -30,6 +33,27 @@ func TestSchedulePlanBindsParametersResolvesSecretAndExternalizesStructuredOutpu
 		})
 		return string(payload), err
 	})
+	const credentialID = "asp-plan-credential"
+	credentialValue := secretValue
+	if _, err := f.store.SaveProjectCredential(t.Context(), "asp-project", credentialID, true, domain.ProjectCredentialInput{
+		Name: "Plan token", Kind: domain.ProjectCredentialToken,
+		Fields: []domain.ProjectCredentialVariableInput{{Name: "ASP_PLAN_TOKEN", Value: &credentialValue}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	boundWorkflow, ok := f.store.Workflow(f.workflow.ID)
+	if !ok {
+		t.Fatal("workflow missing")
+	}
+	boundWorkflow.ProjectCredentialIDs = []string{credentialID}
+	if err := f.store.PutWorkflow(boundWorkflow); err != nil {
+		t.Fatal(err)
+	}
+	published, err := f.store.PublishWorkflow(boundWorkflow.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.workflow = published
 	create := map[string]any{
 		"id": "asp-bind-plan", "projectId": "asp-project", "name": "Bound plan",
 		"workflowId": "asp-workflow", "intervalSec": 30,
@@ -51,7 +75,7 @@ func TestSchedulePlanBindsParametersResolvesSecretAndExternalizesStructuredOutpu
 		t.Fatalf("ledger parameters = %+v", ledger.Parameters)
 	}
 	run := waitPlanRunStatus(t, f, ledger.RunID, "succeeded")
-	if !strings.Contains(capturedPrompt, "env=prod") || !strings.Contains(capturedPrompt, "token=${secret:ASP_PLAN_TOKEN}") || strings.Contains(capturedPrompt, secretValue) {
+	if !strings.Contains(capturedPrompt, "env=prod") || !strings.Contains(capturedPrompt, "token=${secret:ASP_PLAN_TOKEN}") || strings.Contains(capturedPrompt, secretValue) || strings.Contains(capturedPrompt, processEnvValue) {
 		t.Fatalf("rendered prompt does not keep secret reference: %q", capturedPrompt)
 	}
 	nr := run.Nodes["summarize"]
@@ -62,7 +86,7 @@ func TestSchedulePlanBindsParametersResolvesSecretAndExternalizesStructuredOutpu
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(nr.Output, secretValue) || strings.Contains(string(rawRun), secretValue) {
+	if strings.Contains(nr.Output, secretValue) || strings.Contains(string(rawRun), secretValue) || strings.Contains(string(rawRun), processEnvValue) {
 		t.Fatal("plaintext secret was persisted in run or node snapshot")
 	}
 	var foundArtifact bool

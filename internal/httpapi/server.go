@@ -115,19 +115,6 @@ func NewWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	return newWithNotifications(s, e, syncSvc, basicUser, basicPass, notifications, nil, nil, nil)
 }
 
-// NewWithAssistantGenerate is the public HTTP seam used by tests to inject a
-// fake AI executor while exercising the real plan, scheduler, engine and API.
-func NewWithAssistantGenerate(s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, basicPass string, notifications *notification.Service, planSvc *schedule.PlanService, generate func(context.Context, string, domain.User) (string, error)) *gin.Engine {
-	return newWithNotifications(s, e, syncSvc, basicUser, basicPass, notifications, nil, nil, generate, planSvc)
-}
-
-// NewWithNotificationsAndPlanService is the wiring seam used by tests to
-// inject a schedule PlanService with a controllable clock, tick interval and
-// fake run launcher while still exercising the public HTTP routes.
-func NewWithNotificationsAndPlanService(s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, basicPass string, notifications *notification.Service, planSvc *schedule.PlanService) *gin.Engine {
-	return newWithNotifications(s, e, syncSvc, basicUser, basicPass, notifications, nil, nil, nil, planSvc)
-}
-
 func (b *Background) gate() <-chan struct{} {
 	if b == nil {
 		return nil
@@ -725,18 +712,12 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	// --- schedule plans ---
 	g.GET("/api/schedule-plans/preview", api.schedulePlans.previewSchedulePlanTrigger)
 	g.POST("/api/schedule-plans/preview", api.schedulePlans.previewSchedulePlanTrigger)
-	g.GET("/api/schedule-plans/cron-preview", api.schedulePlans.previewSchedulePlanTrigger)
 	g.GET("/api/schedule-plans", api.schedulePlans.schedulePlans)
 	g.POST("/api/schedule-plans", api.schedulePlans.schedulePlans)
 	g.PUT("/api/schedule-plans", api.schedulePlans.schedulePlans)
 	g.Any("/api/schedule-plans/:id", api.schedulePlans.schedulePlan)
 	g.POST("/api/schedule-plans/:id/enabled", api.schedulePlans.schedulePlanEnabled)
-	g.PATCH("/api/schedule-plans/:id/enabled", api.schedulePlans.schedulePlanEnabled)
-	g.POST("/api/schedule-plans/:id/enable", api.schedulePlans.schedulePlanEnabled)
-	g.POST("/api/schedule-plans/:id/disable", api.schedulePlans.schedulePlanEnabled)
 	g.POST("/api/schedule-plans/:id/archive", api.schedulePlans.archiveSchedulePlan)
-	g.PATCH("/api/schedule-plans/:id/archive", api.schedulePlans.archiveSchedulePlan)
-	g.PUT("/api/schedule-plans/:id/archive", api.schedulePlans.archiveSchedulePlan)
 	g.GET("/api/schedule-plans/:id/preview", api.schedulePlans.schedulePlanPreview)
 	g.GET("/api/schedule-plans/:id/usage", api.schedulePlans.schedulePlanUsage)
 	g.GET("/api/schedule-plans/:id/events", api.schedulePlans.schedulePlanEvents)
@@ -744,9 +725,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/schedule-observability/events", api.schedulePlans.schedulerEvents)
 	g.GET("/api/schedule-observability/metrics", api.schedulePlans.schedulerMetrics)
 	g.GET("/api/schedule-plans/:id/runs", api.schedulePlans.schedulePlanRuns)
-	g.POST("/api/schedule-plans/:id/runs", api.schedulePlans.schedulePlanRuns)
 	g.POST("/api/schedule-plans/:id/run", api.schedulePlans.triggerSchedulePlan)
-	g.POST("/api/schedule-plans/:id/trigger", api.schedulePlans.triggerSchedulePlan)
 	g.GET("/api/schedule-plans/:id/runs/:runId", api.schedulePlans.schedulePlanRunScoped)
 	g.POST("/api/schedule-plans/:id/runs/:runId/cancel", api.schedulePlans.cancelSchedulePlanRunScoped)
 	g.POST("/api/schedule-plans/:id/runs/:runId/retry", api.schedulePlans.retrySchedulePlanRunScoped)

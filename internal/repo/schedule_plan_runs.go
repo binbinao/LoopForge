@@ -226,13 +226,11 @@ func (r *SchedulePlansRepo) ClaimDueSchedulePlanRunAdmissions(now time.Time, lea
 		if !p.Enabled || p.ArchivedAt != nil || p.NextRunAt == nil || p.NextRunAt.After(now) {
 			continue
 		}
-		admission, ok, err := r.claimDueSchedulePlan(p.ID, now, leaseOwner, leaseTTL, grace)
+		admissions, err := r.claimDueSchedulePlan(p.ID, now, leaseOwner, leaseTTL, grace)
 		if err != nil {
 			return nil, err
 		}
-		if ok {
-			out = append(out, admission)
-		}
+		out = append(out, admissions...)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		left, right := out[i].Ledger, out[j].Ledger
@@ -244,9 +242,14 @@ func (r *SchedulePlansRepo) ClaimDueSchedulePlanRunAdmissions(now time.Time, lea
 	return out, nil
 }
 
-func (r *SchedulePlansRepo) claimDueSchedulePlan(planID string, now time.Time, leaseOwner string, leaseTTL, grace time.Duration) (SchedulePlanRunAdmission, bool, error) {
-	var out SchedulePlanRunAdmission
-	created := false
+// maxDueSchedulePlanRunOccurrencesPerClaim bounds the work one database
+// transaction can do for a plan after a long downtime. Remaining due
+// occurrences stay at NextRunAt and are processed deterministically by the
+// next scheduler tick.
+const maxDueSchedulePlanRunOccurrencesPerClaim = 128
+
+func (r *SchedulePlansRepo) claimDueSchedulePlan(planID string, now time.Time, leaseOwner string, leaseTTL, grace time.Duration) ([]SchedulePlanRunAdmission, error) {
+	out := make([]SchedulePlanRunAdmission, 0)
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		var row schedulePlanRow
 		if err := r.locking(tx).Where("id = ?", planID).First(&row).Error; err != nil {
@@ -264,62 +267,69 @@ func (r *SchedulePlansRepo) claimDueSchedulePlan(planID string, now time.Time, l
 		}
 		due := p.NextRunAt.UTC()
 		snapshot := cloneSchedulePlanSnapshot(p)
-		nextAt, hasNext := domain.NextSchedulePlanRunAt(p, now)
+		runAs := p.RunAsUserID
+		if runAs <= 0 {
+			runAs = p.OwnerUserID
+		}
+		cursor := due
+		hasNext := true
+		for processed := 0; !cursor.After(now) && processed < maxDueSchedulePlanRunOccurrencesPerClaim; processed++ {
+			scheduledFor := cursor
+			triggerKey := domain.TimerSchedulePlanRunTriggerKey(scheduledFor)
+			if existing, found, err := r.schedulePlanRunByTriggerTx(tx, p.ID, triggerKey); err != nil {
+				return err
+			} else if found {
+				out = append(out, SchedulePlanRunAdmission{Ledger: existing})
+			} else {
+				ledger := domain.SchedulePlanRun{
+					ID: newSchedulePlanRunID(), PlanID: p.ID, ProjectID: p.ProjectID,
+					PlanRevision: p.Revision, WorkflowID: p.WorkflowID, PlanSnapshot: snapshot,
+					TriggerOrigin: domain.SchedulePlanTriggerOriginTimer, TriggerKey: triggerKey,
+					ScheduledFor: &scheduledFor, RunAsUserID: runAs,
+					PlanName: p.Name, Notifications: append([]domain.NotificationBinding(nil), p.Notifications...),
+					TraceID:   domain.NewTraceID(),
+					CreatedAt: now, UpdatedAt: now, Revision: 1,
+				}
+				params, err := domain.ResolveSchedulePlanRunParameters(snapshot, nil)
+				if err != nil {
+					return err
+				}
+				ledger.Parameters = params
+				if now.Sub(scheduledFor) > grace {
+					finished := now
+					ledger.Status = domain.SchedulePlanRunStatusSkipped
+					ledger.SkipReason = domain.SchedulePlanRunSkipMissedGrace
+					ledger.FinishedAt = &finished
+				}
+				admitted, inserted, cancelled, err := r.admitSchedulePlanRunTx(tx, p, ledger, now, leaseOwner, leaseTTL)
+				if err != nil {
+					return err
+				}
+				out = append(out, SchedulePlanRunAdmission{Ledger: admitted, Created: inserted, Cancelled: cancelled})
+			}
+			nextAt, ok := domain.NextSchedulePlanRunAt(snapshot, scheduledFor)
+			if !ok {
+				hasNext = false
+				break
+			}
+			cursor = nextAt.UTC()
+		}
 		if hasNext {
-			next := nextAt.UTC()
+			next := cursor
 			p.NextRunAt = &next
 		} else {
 			p.NextRunAt = nil
 		}
 		p.UpdatedAt = now
-
-		triggerKey := domain.TimerSchedulePlanRunTriggerKey(due)
-		if existing, found, err := r.schedulePlanRunByTriggerTx(tx, p.ID, triggerKey); err != nil {
-			return err
-		} else if found {
-			out = SchedulePlanRunAdmission{Ledger: existing}
-			return upsert(tx, "schedule_plans", schedulePlanRowValues(p))
+		if len(out) == 0 {
+			return nil
 		}
-
-		runAs := p.RunAsUserID
-		if runAs <= 0 {
-			runAs = p.OwnerUserID
-		}
-		ledger := domain.SchedulePlanRun{
-			ID: newSchedulePlanRunID(), PlanID: p.ID, ProjectID: p.ProjectID,
-			PlanRevision: p.Revision, WorkflowID: p.WorkflowID, PlanSnapshot: snapshot,
-			TriggerOrigin: domain.SchedulePlanTriggerOriginTimer, TriggerKey: triggerKey,
-			ScheduledFor: &due, RunAsUserID: runAs,
-			PlanName: p.Name, Notifications: append([]domain.NotificationBinding(nil), p.Notifications...),
-			TraceID:   domain.NewTraceID(),
-			CreatedAt: now, UpdatedAt: now, Revision: 1,
-		}
-		params, err := domain.ResolveSchedulePlanRunParameters(snapshot, nil)
-		if err != nil {
-			return err
-		}
-		ledger.Parameters = params
-		if now.Sub(due) > grace {
-			finished := now
-			ledger.Status = domain.SchedulePlanRunStatusSkipped
-			ledger.SkipReason = domain.SchedulePlanRunSkipMissedGrace
-			ledger.FinishedAt = &finished
-		}
-		admitted, inserted, cancelled, err := r.admitSchedulePlanRunTx(tx, p, ledger, now, leaseOwner, leaseTTL)
-		if err != nil {
-			return err
-		}
-		if err := upsert(tx, "schedule_plans", schedulePlanRowValues(p)); err != nil {
-			return err
-		}
-		out = SchedulePlanRunAdmission{Ledger: admitted, Created: inserted, Cancelled: cancelled}
-		created = inserted
-		return nil
+		return upsert(tx, "schedule_plans", schedulePlanRowValues(p))
 	})
 	if err != nil {
-		return SchedulePlanRunAdmission{}, false, err
+		return nil, err
 	}
-	return out, created, nil
+	return out, nil
 }
 
 // ClaimPendingSchedulePlanRuns leases pending ledger rows whose materializer

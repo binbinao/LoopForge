@@ -59,7 +59,7 @@ func newAssistantPlanFixture(t *testing.T, nodes []domain.WorkflowNode, generate
 		InstanceID: "asp-scheduler", LeaseTTL: 30 * time.Second, TickInterval: time.Hour,
 		CatchUpGrace: 5 * time.Minute, Now: clock.Now,
 	})
-	server := NewWithAssistantGenerate(st, eng, tracker.NewService(), "", "", notification.New(st), svc, generate)
+	server := newWithNotifications(st, eng, tracker.NewService(), "", "", notification.New(st), nil, nil, generate, svc)
 	return &planRunFixture{
 		store: st, server: server, engine: eng, service: svc, launcher: launcher, clock: clock, owner: owner, workflow: wf,
 	}

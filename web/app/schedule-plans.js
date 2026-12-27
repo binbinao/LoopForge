@@ -890,12 +890,16 @@ function spSetPlanBusy(planId,action,on){
   if(on)spState.busy[key]=true;
   else delete spState.busy[key];
 }
+function spApplyNotice(el,baseClass,tone,fallbackTone,message){
+  if(!el)return false;
+  if(!message){el.hidden=true;el.innerHTML='';el.className=baseClass;return false;}
+  el.hidden=false;
+  el.className=`${baseClass} is-${tone||fallbackTone}`;
+  return true;
+}
 function spSetPlanNotice(message,tone='success'){
   const el=spEl('schedulePlanNotice');
-  if(!el)return;
-  if(!message){el.hidden=true;el.innerHTML='';el.className='sp-notice';return;}
-  el.hidden=false;
-  el.className=`sp-notice is-${tone||'success'}`;
+  if(!spApplyNotice(el,'sp-notice',tone,'success',message))return;
   el.setAttribute('role',tone==='error'?'alert':'status');
   el.innerHTML=`<span class="sp-notice-text">${escapeHTML(message)}</span>`;
 }
@@ -905,11 +909,8 @@ function spSetHistoryNotice(message,tone='info'){
 }
 function spRenderHistoryNotice(){
   const el=spEl('spHistoryNotice');
-  if(!el)return;
   const notice=spState.historyNotice;
-  if(!notice){el.hidden=true;el.innerHTML='';el.className='sp-notice';return;}
-  el.hidden=false;
-  el.className=`sp-notice is-${notice.tone||'info'}`;
+  if(!spApplyNotice(el,'sp-notice',notice&&notice.tone,'info',notice&&notice.message))return;
   el.innerHTML=`<span class="sp-notice-text">${notice.message}</span>`;
 }
 
@@ -1375,26 +1376,20 @@ function spShowFormBusy(busy){
   }
 }
 function spClearFormNotice(){
-  const notice=spEl('schedulePlanFormNotice');
-  if(!notice)return;
-  notice.hidden=true;notice.innerHTML='';notice.className='sp-form-notice';
+  spApplyNotice(spEl('schedulePlanFormNotice'),'sp-form-notice','','',null);
 }
 function spShowFormErrors(errors){
   const list=Array.isArray(errors)?errors:(errors?[String(errors)]:[]);
   if(!list.length){spClearFormNotice();return;}
   spState.formConflictActive=false;
   const notice=spEl('schedulePlanFormNotice');
-  if(!notice)return;
-  notice.hidden=false;
-  notice.className='sp-form-notice is-error';
+  if(!spApplyNotice(notice,'sp-form-notice','error','error',true))return;
   notice.innerHTML=`<b>无法保存计划</b>${spRenderErrorList(list)}`;
 }
 function spShowFormConflictNotice(){
   spState.formConflictActive=true;
   const notice=spEl('schedulePlanFormNotice');
-  if(!notice)return;
-  notice.hidden=false;
-  notice.className='sp-form-notice is-warn';
+  if(!spApplyNotice(notice,'sp-form-notice','warn','warn',true))return;
   notice.innerHTML='<b>保存冲突</b><p>计划已被其他人修改，本次修改尚未保存。请加载最新版本，重新应用修改后再保存。</p><div class="sp-form-notice-actions"><button type="button" class="button ghost small" data-sp-action="reload-conflict">加载最新版本</button></div>';
 }
 function spFillPlanForm(plan){
@@ -1734,10 +1729,7 @@ function spRenderManualParams(plan){
 function spSetManualNotice(message,tone='info'){
   spState.manualNotice=message?{message,tone}:null;
   const el=spEl('spManualNotice');
-  if(!el)return;
-  if(!message){el.hidden=true;el.innerHTML='';el.className='sp-form-notice';return;}
-  el.hidden=false;
-  el.className=`sp-form-notice is-${tone||'info'}`;
+  if(!spApplyNotice(el,'sp-form-notice',tone,'info',message))return;
   if(Array.isArray(message)){
     el.innerHTML=`<b>请检查以下问题</b>${spRenderErrorList(message)}`;
   }else{
@@ -2024,10 +2016,8 @@ function spOpenRun(runId){
 
 function spSetTimelineNotice(message,tone='info'){
   const el=spEl('spTimelineNotice');
-  if(!el)return;
-  const noticeTone=tone||'info';
-  if(!message){el.hidden=true;el.textContent='';el.className='sp-notice';return;}
-  el.hidden=false;el.textContent=message;el.className=`sp-notice is-${noticeTone}`;
+  if(!spApplyNotice(el,'sp-notice',tone,'info',message))return;
+  el.textContent=message;
 }
 function spTimelineBusyLabel(busy){
   return busy==='retry'?'正在从冻结快照创建新的运行…':busy==='cancel'?'正在请求取消运行…':busy==='approve'?'正在提交批准…':busy==='reject'?'正在提交打回…':busy==='refresh'?'正在刷新时间线…':'';

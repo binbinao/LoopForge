@@ -629,7 +629,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	if latest, ok := e.repo.RunProgress(runID); ok {
 		currentLease = latest
 	}
-	boundNode, planSecrets, planInputSnapshot, bindErr := e.bindSchedulePlanNode(wf, currentLease, node)
+	boundNode, planSecrets, planInputSnapshot, bindErr := e.bindSchedulePlanNode(ctx, wf, currentLease, node)
 	if bindErr != nil {
 		failNode(bindErr, false)
 		return
@@ -683,7 +683,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		return
 	}
 	if node.Type == "assistant_task" {
-		e.executeAssistantTaskNode(ctx, runID, currentLease, wf, node, executionAttempt, executionGeneration, failNode, lang)
+		e.executeAssistantTaskNode(ctx, runID, currentLease, wf, node, planSecrets, executionAttempt, executionGeneration, failNode, lang)
 		return
 	}
 	current, _ := e.repo.RunProgress(runID)

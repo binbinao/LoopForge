@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -15,66 +14,56 @@ import (
 )
 
 // resolvePlanRuntimeValues resolves the frozen schedule plan parameters for
-// execution. Secret references are looked up only here, at node execution.
-func resolvePlanRuntimeValues(wf domain.WorkflowDefinition) (map[string]string, map[string]string, error) {
+// execution. Secret references are resolved only here, at node execution,
+// from project credentials authorized for the run's responsible user. Process
+// environment variables are never consulted.
+func (e *Engine) resolvePlanRuntimeValues(ctx context.Context, run domain.Run, wf domain.WorkflowDefinition) (map[string]string, map[string]string, error) {
 	if wf.SchedulePlanInputs == nil {
 		return nil, nil, nil
 	}
-	return domain.ResolveSchedulePlanExecutionParameters(wf.SchedulePlanInputs, func(secretName string) (string, bool) {
-		return os.LookupEnv(secretName)
-	})
+	var (
+		env      map[string]string
+		envErr   error
+		loaded   bool
+		inputErr error
+	)
+	lookup := func(secretName string) (string, bool) {
+		if err := domain.ValidateProjectCredentialVariable(secretName); err != nil {
+			inputErr = fmt.Errorf("机密参数引用的秘密名称无效或由沙箱保留")
+			return "", false
+		}
+		if !loaded {
+			loaded = true
+			env, envErr = e.ResolveRunProjectCredentialEnv(ctx, run)
+		}
+		if envErr != nil {
+			return "", false
+		}
+		value, ok := env[secretName]
+		if !ok || value == "" {
+			return "", false
+		}
+		return value, true
+	}
+	values, secrets, err := domain.ResolveSchedulePlanExecutionParameters(wf.SchedulePlanInputs, lookup)
+	if inputErr != nil {
+		return nil, nil, inputErr
+	}
+	if envErr != nil {
+		return nil, nil, envErr
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return values, secrets, nil
 }
 
 func redactPlanSecrets(text string, secrets map[string]string) string {
-	if text == "" || len(secrets) == 0 {
-		return text
-	}
-	values := make([]string, 0, len(secrets))
-	for _, value := range secrets {
-		if value != "" {
-			values = append(values, value)
-		}
-	}
-	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
-	for _, value := range values {
-		text = strings.ReplaceAll(text, value, "[redacted]")
-	}
-	return text
+	return domain.RedactSecretMap(text, secrets)
 }
 
 func redactPlanJSON(raw json.RawMessage, secrets map[string]string) json.RawMessage {
-	if len(raw) == 0 || len(secrets) == 0 {
-		return raw
-	}
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return json.RawMessage(redactPlanSecrets(string(raw), secrets))
-	}
-	cleaned, err := json.Marshal(redactPlanJSONValue(value, secrets))
-	if err != nil {
-		return json.RawMessage(redactPlanSecrets(string(raw), secrets))
-	}
-	return cleaned
-}
-
-func redactPlanJSONValue(value any, secrets map[string]string) any {
-	switch v := value.(type) {
-	case string:
-		return redactPlanSecrets(v, secrets)
-	case []any:
-		for i := range v {
-			v[i] = redactPlanJSONValue(v[i], secrets)
-		}
-		return v
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for key, item := range v {
-			out[redactPlanSecrets(key, secrets)] = redactPlanJSONValue(item, secrets)
-		}
-		return out
-	default:
-		return value
-	}
+	return domain.RedactJSONMap(raw, secrets)
 }
 
 func redactPlanError(err error, secrets map[string]string) error {
@@ -150,8 +139,8 @@ func (e *Engine) planArtifactContent(run domain.Run, artifactID string) (string,
 // execution fields. Prompts receive ${secret:NAME} references instead of
 // plaintext secret values; scripts and assistant-task parameters receive the
 // runtime value. The returned audit snapshot is fully redacted.
-func (e *Engine) bindSchedulePlanNode(wf domain.WorkflowDefinition, run domain.Run, node domain.WorkflowNode) (domain.WorkflowNode, map[string]string, string, error) {
-	values, secrets, err := resolvePlanRuntimeValues(wf)
+func (e *Engine) bindSchedulePlanNode(ctx context.Context, wf domain.WorkflowDefinition, run domain.Run, node domain.WorkflowNode) (domain.WorkflowNode, map[string]string, string, error) {
+	values, secrets, err := e.resolvePlanRuntimeValues(ctx, run, wf)
 	if err != nil {
 		if wf.SchedulePlanInputs == nil {
 			return node, nil, "", nil
