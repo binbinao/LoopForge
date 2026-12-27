@@ -2,7 +2,6 @@ package domain
 
 import (
 	"fmt"
-	"strings"
 )
 
 // StripPreviewBuild removes the synthetic preview node so the LOOP
@@ -150,7 +149,7 @@ func PreviewBuildPrompt(contract *PreviewContract) string {
 func previewSuccessSinks(wf WorkflowDefinition) []string {
 	outgoing := map[string]bool{}
 	for _, edge := range wf.Edges {
-		if strings.TrimSpace(edge.When) != "" && !strings.EqualFold(edge.When, "success") {
+		if !EdgeRunsOnSuccess(edge) && !EdgeRunsAlways(edge) {
 			continue
 		}
 		outgoing[edge.Source] = true

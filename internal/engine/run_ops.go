@@ -397,7 +397,7 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 			nr.Activity = ""
 			nr.ResumeSessionID = ""
 			nr.GateResult = nil
-			nr.RouteDecision, nr.SkipReason = nil, ""
+			nr.RouteDecision, nr.SkipReason, nr.BlockedBy = nil, "", ""
 			nr.Error = ""
 			nr.Output = ""
 			nr.ChildRunID = ""
@@ -413,6 +413,7 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	e.event(&r, req.NodeID, "gate.rejected", fmt.Sprintf("打回到 %s：%s", target, req.Reason))
 	appendControlTelemetry(&r, req.NodeID, "gate.rejected", fmt.Sprintf("打回到 %s：%s", target, req.Reason))
 	r.Status = "running"
+	r.RootCauseNodeID, r.BlockedNodeIDs = "", nil
 	e.cancelLiveChildRuns(stale)
 	if err := e.persistControlDecision(runID, r, len(expected) > 0); err != nil {
 		return err
@@ -662,7 +663,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 				stale = append(stale, nr.ChildRunID)
 			}
 			nr.Status = "pending"
-			nr.RouteDecision, nr.SkipReason = nil, ""
+			nr.RouteDecision, nr.SkipReason, nr.BlockedBy = nil, "", ""
 			nr.Error = ""
 			nr.Output = ""
 			nr.ChildRunID = ""
@@ -689,6 +690,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	r.CancelRequested = false
 	r.PauseRequested = false
 	r.Status = "running"
+	r.RootCauseNodeID, r.BlockedNodeIDs = "", nil
 	if issueID := r.ExecutionContext.IssueID; issueID != "" {
 		if issue, found := e.repo.Issue(issueID); found && issue.Status != "done" && issue.Status != "closed" {
 			issue.Status = "in_progress"

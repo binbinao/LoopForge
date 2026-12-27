@@ -56,6 +56,8 @@ type SchedulePlanRun struct {
 	QueuedAt          *time.Time        `json:"queuedAt,omitempty"`
 	QueueSeq          int64             `json:"queueSeq,omitempty"`
 	Error             string            `json:"error,omitempty"`
+	RootCauseNodeID   string            `json:"rootCauseNodeId,omitempty"`
+	BlockedNodeIDs    []string          `json:"blockedNodeIds,omitempty"`
 	RequestedByUserID int64             `json:"requestedByUserId,omitempty"`
 	RunAsUserID       int64             `json:"runAsUserId,omitempty"`
 	LeaseOwner        string            `json:"leaseOwner,omitempty"`

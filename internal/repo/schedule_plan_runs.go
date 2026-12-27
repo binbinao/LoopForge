@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -82,7 +83,7 @@ func (r *SchedulePlansRepo) schedulePlanRunByTriggerTx(tx *gorm.DB, planID, trig
 	return out, true, nil
 }
 
-func (r *SchedulePlansRepo) turnSchedulePlanRunTerminalTx(tx *gorm.DB, id, status, errMsg string, finishedAt, now time.Time) (domain.SchedulePlanRun, error) {
+func (r *SchedulePlansRepo) turnSchedulePlanRunTerminalTx(tx *gorm.DB, id, status, errMsg, rootCauseNodeID string, blockedNodeIDs []string, finishedAt, now time.Time) (domain.SchedulePlanRun, error) {
 	var row schedulePlanRunRow
 	if err := r.locking(tx).Where("id = ?", id).First(&row).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -100,6 +101,12 @@ func (r *SchedulePlansRepo) turnSchedulePlanRunTerminalTx(tx *gorm.DB, id, statu
 	current.Status = status
 	if errMsg != "" {
 		current.Error = errMsg
+	}
+	current.RootCauseNodeID = rootCauseNodeID
+	if len(blockedNodeIDs) == 0 {
+		current.BlockedNodeIDs = nil
+	} else {
+		current.BlockedNodeIDs = append([]string(nil), blockedNodeIDs...)
 	}
 	finished := finishedAt.UTC()
 	current.FinishedAt = &finished
@@ -577,14 +584,45 @@ func (r *SchedulePlansRepo) FailSchedulePlanRunMaterialization(id, leaseOwner, e
 	return out, err
 }
 
-// FinishSchedulePlanRunFromRun mirrors a terminal run state onto its ledger
-// row. Terminal ledger records are never rewritten.
-func (r *SchedulePlansRepo) FinishSchedulePlanRunFromRun(id, status, errMsg string, finishedAt, now time.Time) (domain.SchedulePlanRun, error) {
+// SyncSchedulePlanRunFromRun mirrors a terminal run state onto its ledger row
+// and keeps failure attribution updated while the linked run is still waiting
+// or running. Terminal ledger records are never rewritten.
+func (r *SchedulePlansRepo) SyncSchedulePlanRunFromRun(id, status, errMsg, rootCauseNodeID string, blockedNodeIDs []string, finishedAt, now time.Time) (domain.SchedulePlanRun, error) {
 	var out domain.SchedulePlanRun
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		var err error
-		out, err = r.turnSchedulePlanRunTerminalTx(tx, id, status, errMsg, finishedAt, now)
-		return err
+		if domain.TerminalRunStatus(status) {
+			var err error
+			out, err = r.turnSchedulePlanRunTerminalTx(tx, id, status, errMsg, rootCauseNodeID, blockedNodeIDs, finishedAt, now)
+			return err
+		}
+		var row schedulePlanRunRow
+		if err := r.locking(tx).Where("id = ?", id).First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSchedulePlanRunNotFound
+			}
+			return err
+		}
+		current, err := schedulePlanRunRowFromPayload(row)
+		if err != nil {
+			return err
+		}
+		if current.Terminal() || (current.RootCauseNodeID == rootCauseNodeID && slices.Equal(current.BlockedNodeIDs, blockedNodeIDs)) {
+			out = current
+			return nil
+		}
+		current.RootCauseNodeID = rootCauseNodeID
+		if len(blockedNodeIDs) == 0 {
+			current.BlockedNodeIDs = nil
+		} else {
+			current.BlockedNodeIDs = append([]string(nil), blockedNodeIDs...)
+		}
+		current.UpdatedAt = now.UTC()
+		current.Revision++
+		if err := upsert(tx, "schedule_plan_runs", schedulePlanRunRowValues(current)); err != nil {
+			return err
+		}
+		out = current
+		return nil
 	})
 	return out, err
 }

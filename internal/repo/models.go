@@ -421,6 +421,8 @@ type runRow struct {
 	SchedulePlanRev    int        `gorm:"column:schedule_plan_revision"`
 	TriggerOrigin      string     `gorm:"column:trigger_origin;size:32"`
 	ScheduledFor       *time.Time `gorm:"column:scheduled_for"`
+	RootCauseNodeID    string     `gorm:"column:root_cause_node_id;size:128"`
+	BlockedNodeIDs     []byte     `gorm:"column:blocked_node_ids;type:json"`
 	Created            *time.Time `gorm:"column:created_at"`
 	Updated            *time.Time `gorm:"column:updated_at"`
 }

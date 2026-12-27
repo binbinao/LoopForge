@@ -37,6 +37,10 @@ func runFromRow(row runRow) domain.Run {
 		ConcurrencyExempt: row.QuotaExempt != nil && *row.QuotaExempt,
 		SchedulePlanID:    row.SchedulePlanID, SchedulePlanRunID: row.SchedulePlanRunID,
 		SchedulePlanRevision: row.SchedulePlanRev, TriggerOrigin: row.TriggerOrigin,
+		RootCauseNodeID: row.RootCauseNodeID,
+	}
+	if len(row.BlockedNodeIDs) > 0 {
+		_ = json.Unmarshal(row.BlockedNodeIDs, &run.BlockedNodeIDs)
 	}
 	if row.ScheduledFor != nil {
 		t := *row.ScheduledFor
@@ -82,6 +86,7 @@ func runRowValues(run domain.Run) map[string]any {
 		"id": run.ID, "kind": run.Kind, "workflow_id": run.WorkflowID, "status": run.Status, "revision": run.Revision,
 		"schedule_plan_id": run.SchedulePlanID, "schedule_plan_run_id": run.SchedulePlanRunID,
 		"schedule_plan_revision": run.SchedulePlanRevision, "trigger_origin": run.TriggerOrigin, "scheduled_for": scheduledFor,
+		"root_cause_node_id": run.RootCauseNodeID, "blocked_node_ids": blockedNodeIDsJSON(run.BlockedNodeIDs),
 		"input": run.Input, "human_context": run.HumanContext,
 		"quota_project_id": strings.TrimSpace(run.ExecutionContext.ProjectID), "quota_parent_run_id": strings.TrimSpace(run.ExecutionContext.ParentRunID),
 		"quota_exempt": run.ConcurrencyExempt, "admission_state": run.AdmissionState, "queue_entered_at": timePtr(run.QueueEnteredAt),
@@ -99,6 +104,13 @@ func runRowValues(run domain.Run) map[string]any {
 		"workspace_editor_id":          run.WorkspaceEditorID, "workspace_edit_until": timePtr(run.WorkspaceEditUntil),
 		"created_at": timePtr(run.CreatedAt), "updated_at": timePtr(run.UpdatedAt),
 	}
+}
+
+func blockedNodeIDsJSON(ids []string) any {
+	if len(ids) == 0 {
+		return nil
+	}
+	return jsonBytes(ids)
 }
 
 func takeRun(db *gorm.DB, id string) (runRow, bool) {
@@ -1285,6 +1297,7 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 			"execution_context", "usage_json", "tool_calls", "telemetry_sequence",
 			"log_sequence", "workspace_cleaned_at", "updated_at", "admission_state", "queue_entered_at", "quota_project_id", "quota_parent_run_id", "quota_exempt", "quota_bucket",
 			"schedule_plan_id", "schedule_plan_run_id", "schedule_plan_revision", "trigger_origin", "scheduled_for",
+			"root_cause_node_id", "blocked_node_ids",
 		})
 	}
 	if err != nil {

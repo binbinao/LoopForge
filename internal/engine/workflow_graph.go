@@ -122,7 +122,9 @@ func allSucceeded(wf domain.WorkflowDefinition, r domain.Run) bool {
 	successfulSink := false
 	hasOutgoing := map[string]bool{}
 	for _, edge := range wf.Edges {
-		hasOutgoing[edge.Source] = true
+		if domain.EdgeRunsOnSuccess(edge) || domain.EdgeRunsAlways(edge) {
+			hasOutgoing[edge.Source] = true
+		}
 	}
 	for _, definition := range wf.Nodes {
 		n := r.Nodes[definition.ID]

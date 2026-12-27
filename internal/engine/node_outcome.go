@@ -444,6 +444,7 @@ func (e *Engine) finishAtReason(id string, generation int, status, msg string, r
 		if finalStatus == "cancelled" || finalStatus == "failed" {
 			e.cancelRunningNodes(r)
 		}
+		domain.SyncRunFailureSummary(workflowForRun(e.repo, *r), r)
 		r.Status, settledStatus = finalStatus, finalStatus
 		e.event(r, "", "run."+finalStatus, finalMessage)
 		// A child LOOP shares the parent's issue; only the top-level run delivers it.
