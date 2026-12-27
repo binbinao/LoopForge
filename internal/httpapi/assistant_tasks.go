@@ -212,7 +212,7 @@ func (h *assistantHandlers) runStoredAssistantTask(user domain.User, task assist
 // skills, CLIs, retries, drafts) and reads the outcome back into the task.
 // Only the trigger lives here: who runs it, what is asked, the session's
 // metadata and how the result is reported.
-func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domain.User, task *assistantTask) error {
+func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domain.User, task *assistantTask) (err error) {
 	origin := assistantSessionOriginFrom(ctx)
 	if origin.Source == "" {
 		origin.Source = domain.AssistantSourceScheduled
@@ -310,6 +310,45 @@ func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domai
 			sessionID = prev.ID
 		}
 	}
+	workspaceRunID := ""
+	if policy.WorkspaceMode == domain.AssistantModeWorkspace {
+		sandbox, sandboxErr := h.repo.ResolveConversationSandbox(task.ProjectID, policy.SandboxProfileID)
+		if sandboxErr != nil {
+			return fail("assistant_task 工作区沙箱不可用：" + sandboxErr.Error())
+		}
+		var repositories []domain.RepositoryContext
+		if id := strings.TrimSpace(policy.RepositoryID); id != "" {
+			repository, ok := h.repo.Repository(id)
+			if !ok || repository.ProjectID != task.ProjectID {
+				return fail("assistant_task 仓库不存在或不属于当前项目")
+			}
+			repositories = append(repositories, repositoryRunContext(repository))
+		}
+		if h.engine == nil {
+			return fail("assistant_task 工作区执行引擎不可用")
+		}
+		execution := pending.Execution()
+		title := lang.Text("对话工作区：", "Workspace: ") + truncateRunes(task.Name, 80)
+		workspace, workspaceErr := h.engine.StartConversationWorkspaceWithRepositories(title, domain.TelemetryContext{
+			ProjectID: task.ProjectID, ResponsibleUserID: user.ID,
+			ExecutionPinned: true, ExecutionMode: execution.Pool, ExecutionRunnerID: execution.RunnerID,
+		}, sandbox.ID, repositories)
+		if workspaceErr != nil {
+			return fail("无法创建 assistant_task 工作区：" + workspaceErr.Error())
+		}
+		workspaceRunID = workspace.ID
+		pending.WorkspaceRunID = workspace.ID
+		pending.SandboxProfileID = sandbox.ID
+		defer func() {
+			if workspaceRunID == "" || h.engine == nil {
+				return
+			}
+			if err != nil {
+				_ = h.engine.Cancel(workspaceRunID)
+			}
+			_ = h.engine.ReleaseConversationWorkspace(workspaceRunID)
+		}()
+	}
 	req := assistantRequest{
 		language:        lang,
 		ApprovalMode:    AssistantApprovalAuto,
@@ -333,13 +372,19 @@ func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domai
 		}
 	}
 	g := domain.AssistantGeneration{StartedAt: now, ActorID: user.ID, ActorName: user.LoginName, ID: newAssistantSessionID(), SessionID: sessionID, UserID: user.ID, ProjectID: task.ProjectID, Status: "running", Events: []domain.AssistantGenerationEvent{}, MessageCount: len(req.Messages)}
-	if err := h.repo.BeginAssistantGeneration(g, pending); err != nil {
+	if beginErr := h.repo.BeginAssistantGeneration(g, pending); beginErr != nil {
 		if policy.Continue == sessionID {
-			_ = fail("固定会话正在使用中或已更新：" + err.Error())
+			err = fail("固定会话正在使用中或已更新：" + beginErr.Error())
 		} else {
-			_ = fail("无法创建定时任务会话")
+			err = fail("无法创建定时任务会话")
 		}
 		return err
+	}
+	if workspaceRunID != "" {
+		if modeErr := h.repo.SetAssistantRuntimeMode(user.ID, sessionID, task.ProjectID, domain.AssistantModeWorkspace, g.ID); modeErr != nil {
+			err = fail("无法绑定 assistant_task 工作区会话：" + modeErr.Error())
+			return err
+		}
 	}
 	task.SessionID = sessionID
 	task.Model = model

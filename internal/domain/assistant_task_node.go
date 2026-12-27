@@ -99,8 +99,8 @@ func ValidateAssistantTaskNode(n WorkflowNode) error {
 	if mode != "" && mode != AssistantModePlatform && mode != AssistantModeWorkspace {
 		return fmt.Errorf("assistant_task 节点 %s 的 workspaceMode 无效：%s", n.ID, mode)
 	}
-	if strings.TrimSpace(n.RepositoryID) != "" && mode == AssistantModePlatform {
-		return fmt.Errorf("assistant_task 节点 %s 指定了仓库但工作区模式为 platform", n.ID)
+	if strings.TrimSpace(n.RepositoryID) != "" && mode != AssistantModeWorkspace {
+		return fmt.Errorf("assistant_task 节点 %s 指定了仓库但工作区模式不是 %s", n.ID, AssistantModeWorkspace)
 	}
 	if len(n.References) > 12 {
 		return fmt.Errorf("assistant_task 节点 %s 最多引用 12 个项目资产", n.ID)

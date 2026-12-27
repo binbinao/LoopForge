@@ -90,11 +90,30 @@ func (h *assistantHandlers) ExecuteAssistantTask(ctx context.Context, req domain
 	if err != nil {
 		return result, err
 	}
-	if strings.TrimSpace(req.RepositoryID) != "" {
-		repository, ok := h.repo.Repository(strings.TrimSpace(req.RepositoryID))
+	workspaceMode := strings.TrimSpace(req.WorkspaceMode)
+	if workspaceMode == "" {
+		workspaceMode = domain.AssistantModePlatform
+	}
+	if workspaceMode != domain.AssistantModePlatform && workspaceMode != domain.AssistantModeWorkspace {
+		return result, errors.New("assistant_task 工作区模式无效")
+	}
+	repositoryID := strings.TrimSpace(req.RepositoryID)
+	if repositoryID != "" {
+		if workspaceMode != domain.AssistantModeWorkspace {
+			return result, errors.New("assistant_task 仓库上下文需要 workspaceMode=workspace")
+		}
+		repository, ok := h.repo.Repository(repositoryID)
 		if !ok || repository.ProjectID != projectID {
 			return result, errors.New("assistant_task 仓库不存在或不属于当前项目")
 		}
+	}
+	sandboxProfileID := ""
+	if workspaceMode == domain.AssistantModeWorkspace {
+		sandbox, err := h.repo.ResolveConversationSandbox(projectID, req.SandboxProfileID)
+		if err != nil {
+			return result, fmt.Errorf("assistant_task 沙箱配置不可用: %w", h.redactAssistantTaskError(user, err))
+		}
+		sandboxProfileID = sandbox.ID
 	}
 	task := assistantTask{
 		Name:       firstNonEmpty(strings.TrimSpace(req.NodeName), strings.TrimSpace(req.NodeID), "assistant_task"),
@@ -108,12 +127,13 @@ func (h *assistantHandlers) ExecuteAssistantTask(ctx context.Context, req domain
 		reportedModel string
 	)
 	policy := scheduledSessionPolicy{
-		Timeout:       req.Timeout,
-		MCPServerIDs:  mcpIDs,
-		SkillIDs:      skillIDs,
-		WorkspaceMode: strings.TrimSpace(req.WorkspaceMode),
-		RepositoryID:  strings.TrimSpace(req.RepositoryID),
-		ContextText:   contextText,
+		Timeout:          req.Timeout,
+		MCPServerIDs:     mcpIDs,
+		SkillIDs:         skillIDs,
+		WorkspaceMode:    workspaceMode,
+		RepositoryID:     repositoryID,
+		SandboxProfileID: sandboxProfileID,
+		ContextText:      contextText,
 		ReportUsage: func(model string, usage *domain.TokenUsage) {
 			reportedModel = model
 			if usage != nil {
