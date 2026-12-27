@@ -12,8 +12,9 @@ import (
 )
 
 // SchedulePlanRunAdmission is the outcome of one trigger admission. Cancelled
-// carries the active ledger rows a cancel_previous policy displaced; the
-// service cancels their linked runs before it launches the admitted trigger.
+// carries the active ledger rows a cancel_previous policy displaced into the
+// transitional cancelling state; the service cancels their linked runs before
+// it launches the admitted trigger, then marks those rows terminal cancelled.
 type SchedulePlanRunAdmission struct {
 	Ledger    domain.SchedulePlanRun
 	Created   bool
@@ -71,6 +72,25 @@ func (r *SchedulePlansRepo) cancelSchedulePlanRunTx(tx *gorm.DB, current domain.
 	current.Status = domain.SchedulePlanRunStatusCancelled
 	finished := now
 	current.FinishedAt = &finished
+	current.LeaseOwner = ""
+	current.LeaseUntil = nil
+	current.UpdatedAt = now
+	current.Revision++
+	if err := upsert(tx, "schedule_plan_runs", schedulePlanRunRowValues(current)); err != nil {
+		return domain.SchedulePlanRun{}, err
+	}
+	return current, nil
+}
+
+// displaceSchedulePlanRunTx moves an active ledger row into the durable
+// cancelling intent state inside the admission transaction. It must not mark
+// the ledger terminal yet: cancel_previous can only commit cancellation after
+// the linked run (or its deterministic pending run) is confirmed cancelled,
+// otherwise a crash or cancellation error would strand a live run behind a
+// terminal ledger that recovery no longer scans.
+func (r *SchedulePlansRepo) displaceSchedulePlanRunTx(tx *gorm.DB, current domain.SchedulePlanRun, now time.Time) (domain.SchedulePlanRun, error) {
+	now = now.UTC()
+	current.Status = domain.SchedulePlanRunStatusCancelling
 	current.LeaseOwner = ""
 	current.LeaseUntil = nil
 	current.UpdatedAt = now
@@ -171,7 +191,7 @@ func (r *SchedulePlansRepo) admitSchedulePlanRunTx(tx *gorm.DB, p domain.Schedul
 		}
 		cancelled := make([]domain.SchedulePlanRun, 0, overflow)
 		for i := 0; i < overflow && i < len(active); i++ {
-			displaced, err := r.cancelSchedulePlanRunTx(tx, active[i], now)
+			displaced, err := r.displaceSchedulePlanRunTx(tx, active[i], now)
 			if err != nil {
 				return domain.SchedulePlanRun{}, false, nil, err
 			}
@@ -297,6 +317,56 @@ func unmarshalSchedulePlanRow(row schedulePlanRow, p *domain.SchedulePlan) error
 	return json.Unmarshal(row.Payload, p)
 }
 
+// CancellingSchedulePlanRuns returns ledgers whose displacement or explicit
+// cancellation still needs linked-run cleanup before becoming terminal.
+func (r *SchedulePlansRepo) CancellingSchedulePlanRuns() ([]domain.SchedulePlanRun, error) {
+	var rows []schedulePlanRunRow
+	if err := r.DB.Table("schedule_plan_runs").Where("status = ?", domain.SchedulePlanRunStatusCancelling).
+		Order("updated_at ASC, id ASC").Limit(500).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return schedulePlanRunsFromRows(rows)
+}
+
+// CancelledSchedulePlanRunsWithActiveRun finds legacy or crash-stranded
+// terminal cancelled ledgers that still point at a non-terminal run, including
+// pending-displaced rows whose RunID was never linked. Recovery cancels those
+// orphan runs even though the ledger itself is terminal.
+func (r *SchedulePlansRepo) CancelledSchedulePlanRunsWithActiveRun(limit int) ([]domain.SchedulePlanRun, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	var rows []schedulePlanRunRow
+	err := r.DB.Table("schedule_plan_runs AS l").
+		Select("l.*").
+		Where("l.status = ?", domain.SchedulePlanRunStatusCancelled).
+		Where("EXISTS (SELECT 1 FROM runs r WHERE (r.schedule_plan_run_id = l.id OR (l.run_id <> '' AND r.id = l.run_id)) AND r.status NOT IN ?)",
+			[]string{"succeeded", "failed", "cancelled"}).
+		Order("l.updated_at ASC, l.id ASC").Limit(limit).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return schedulePlanRunsFromRows(rows)
+}
+
+// SchedulePlanRunLinkedRunID resolves the run linked to a ledger row even when
+// the ledger has not recorded RunID yet (for example a crash between run
+// creation and materialization completion).
+func (r *SchedulePlansRepo) SchedulePlanRunLinkedRunID(planRunID string) (string, bool) {
+	planRunID = strings.TrimSpace(planRunID)
+	if planRunID == "" {
+		return "", false
+	}
+	var row struct {
+		ID string `gorm:"column:id"`
+	}
+	if err := r.DB.Table("runs").Select("id").Where("schedule_plan_run_id = ?", planRunID).
+		Order("updated_at DESC, id DESC").Limit(1).Scan(&row).Error; err != nil || row.ID == "" {
+		return "", false
+	}
+	return row.ID, true
+}
+
 // RunningSchedulePlanRuns returns running ledger rows so a scheduler tick can
 // mirror terminal runs before making concurrency decisions.
 func (r *SchedulePlansRepo) RunningSchedulePlanRuns() ([]domain.SchedulePlanRun, error) {
@@ -316,6 +386,68 @@ func (r *SchedulePlansRepo) RunningSchedulePlanRunsForPlan(planID string) ([]dom
 		return nil, err
 	}
 	return schedulePlanRunsFromRows(rows)
+}
+
+// RequestSchedulePlanRunCancellation moves any non-terminal ledger row into
+// the durable cancelling state and clears its materialization lease so an
+// in-flight launcher can no longer complete the row. Repeating the request is
+// idempotent.
+func (r *SchedulePlansRepo) RequestSchedulePlanRunCancellation(id string, now time.Time) (domain.SchedulePlanRun, bool, error) {
+	now = now.UTC()
+	var out domain.SchedulePlanRun
+	changed := false
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var row schedulePlanRunRow
+		if err := r.locking(tx).Where("id = ?", id).First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSchedulePlanRunNotFound
+			}
+			return err
+		}
+		current, err := schedulePlanRunRowFromPayload(row)
+		if err != nil {
+			return err
+		}
+		if current.Terminal() || current.Status == domain.SchedulePlanRunStatusCancelling {
+			out = current
+			return nil
+		}
+		updated, err := r.displaceSchedulePlanRunTx(tx, current, now)
+		if err != nil {
+			return err
+		}
+		out = updated
+		changed = true
+		return nil
+	})
+	return out, changed, err
+}
+
+// ReleaseSchedulePlanRunLease clears a pending materialization lease owned by
+// leaseOwner so another scheduler can immediately retry the row.
+func (r *SchedulePlansRepo) ReleaseSchedulePlanRunLease(id, leaseOwner string, now time.Time) error {
+	now = now.UTC()
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		var row schedulePlanRunRow
+		if err := r.locking(tx).Where("id = ?", id).First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		current, err := schedulePlanRunRowFromPayload(row)
+		if err != nil {
+			return err
+		}
+		if current.Terminal() || current.Status != domain.SchedulePlanRunStatusPending || current.LeaseOwner != leaseOwner {
+			return nil
+		}
+		current.LeaseOwner = ""
+		current.LeaseUntil = nil
+		current.UpdatedAt = now
+		current.Revision++
+		return upsert(tx, "schedule_plan_runs", schedulePlanRunRowValues(current))
+	})
 }
 
 // CancelSchedulePlanRun cancels any non-terminal ledger row. It is used for a

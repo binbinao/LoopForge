@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync"
 	"testing"
@@ -12,9 +13,10 @@ import (
 )
 
 type testPlanExecutor struct {
-	mu      sync.Mutex
-	events  []string
-	started []string
+	mu             sync.Mutex
+	events         []string
+	started        []string
+	cancelFailures int
 }
 
 func newFakePlanRunFixture(t *testing.T, configure func(*schedule.PlanServiceOptions)) (*planRunFixture, *testPlanExecutor) {
@@ -61,6 +63,11 @@ func (e *testPlanExecutor) start(f *planRunFixture, launch domain.SchedulePlanLa
 func (e *testPlanExecutor) cancel(f *planRunFixture, runID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.cancelFailures > 0 {
+		e.cancelFailures--
+		e.events = append(e.events, "cancel-error:"+runID)
+		return errors.New("cancel temporarily unavailable")
+	}
 	run, ok := f.store.RunState(runID)
 	if !ok {
 		e.events = append(e.events, "cancel-missing:"+runID)
@@ -73,6 +80,12 @@ func (e *testPlanExecutor) cancel(f *planRunFixture, runID string) error {
 	}
 	e.events = append(e.events, "cancel:"+runID)
 	return nil
+}
+
+func (e *testPlanExecutor) failNextCancels(count int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.cancelFailures = count
 }
 
 func (e *testPlanExecutor) finish(t *testing.T, f *planRunFixture, planRunID, status string) {
