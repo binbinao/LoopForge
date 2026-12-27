@@ -230,7 +230,7 @@ func TestConversationWorkspaceOpenPreparesRunnerCheckout(t *testing.T) {
 	h.deps.engine = en
 	var hub *runnerControlHub
 	gateway := &agentToolGateway{deps: h.deps}
-	gateway.api = newWithNotifications(h.repo, en, tracker.NewService(), "", "", notification.New(h.repo), nil, func(_ *assistantHandlers, runs *runsHandlers) { hub = runs.runnerControls })
+	gateway.api = newWithNotifications(h.repo, en, tracker.NewService(), "", "", notification.New(h.repo), nil, func(_ *assistantHandlers, runs *runsHandlers) { hub = runs.runnerControls }, nil)
 	var mu sync.Mutex
 	var operations []string
 	prepared := false

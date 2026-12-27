@@ -511,7 +511,7 @@ func TestWorkspaceOpenSameRunnerBorrowedSOPRestores(t *testing.T) {
 	h.deps.engine = en
 	var hub *runnerControlHub
 	gateway := &agentToolGateway{deps: h.deps}
-	gateway.api = newWithNotifications(h.repo, en, tracker.NewService(), "", "", notification.New(h.repo), nil, func(_ *assistantHandlers, runs *runsHandlers) { hub = runs.runnerControls })
+	gateway.api = newWithNotifications(h.repo, en, tracker.NewService(), "", "", notification.New(h.repo), nil, func(_ *assistantHandlers, runs *runsHandlers) { hub = runs.runnerControls }, nil)
 
 	if err := h.repo.PutRunner(domain.Runner{ID: "runner-same", Name: "同机执行器", Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionConversationWorkspace}); err != nil {
 		t.Fatal(err)

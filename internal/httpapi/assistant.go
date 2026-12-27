@@ -49,14 +49,15 @@ type assistantDraft struct {
 	Decision string             `json:"decision,omitempty"`
 }
 type assistantReply struct {
-	SpeakerName    string                       `json:"speakerName,omitempty"`
-	SpeakerAgentID string                       `json:"speakerAgentId,omitempty"`
-	Message        string                       `json:"message"`
-	Drafts         []assistantDraft             `json:"drafts"`
-	Sources        []assistantSource            `json:"sources,omitempty"`
-	KnowledgeReads []domain.KnowledgeRead       `json:"knowledgeReads,omitempty"`
-	Images         []domain.AssistantAttachment `json:"images,omitempty"`
-	SessionID      string                       `json:"sessionId,omitempty"`
+	SpeakerName      string                       `json:"speakerName,omitempty"`
+	SpeakerAgentID   string                       `json:"speakerAgentId,omitempty"`
+	Message          string                       `json:"message"`
+	Drafts           []assistantDraft             `json:"drafts"`
+	Sources          []assistantSource            `json:"sources,omitempty"`
+	KnowledgeReads   []domain.KnowledgeRead       `json:"knowledgeReads,omitempty"`
+	Images           []domain.AssistantAttachment `json:"images,omitempty"`
+	SessionID        string                       `json:"sessionId,omitempty"`
+	StructuredOutput json.RawMessage              `json:"structured_output,omitempty"`
 }
 type assistantRequest struct {
 	language          locale.Language
@@ -1016,7 +1017,20 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				}
 			}
 			reply.KnowledgeReads = reads
-			stored = append(stored, assistantMessage{KnowledgeReads: reads, Assets: assets, RunIDs: runIDs, Activity: activityEvents, StartedAt: &startedAt, CreatedAt: time.Now().UTC(), SpeakerName: reply.SpeakerName, SpeakerAgentID: reply.SpeakerAgentID, Model: replyModel, Usage: turnUsage.snapshot(), Role: "assistant", Content: jsonObject(gin.H{"message": reply.Message, "drafts": reply.Drafts}), Attachments: reply.Images, GenerationID: assistantControlScopeFrom(modelCtx).GenerationID})
+			if len(reply.StructuredOutput) > 0 {
+				var secrets []string
+				if toolSession != nil {
+					secrets = toolSession.projectSecrets()
+				}
+				if redacted := redactAssistantStructuredOutput(reply.StructuredOutput, user, secrets); len(redacted) > 0 {
+					reply.StructuredOutput = redacted
+				}
+			}
+			content := gin.H{"message": reply.Message, "drafts": reply.Drafts}
+			if len(reply.StructuredOutput) > 0 {
+				content["structured_output"] = reply.StructuredOutput
+			}
+			stored = append(stored, assistantMessage{KnowledgeReads: reads, Assets: assets, RunIDs: runIDs, Activity: activityEvents, StartedAt: &startedAt, CreatedAt: time.Now().UTC(), SpeakerName: reply.SpeakerName, SpeakerAgentID: reply.SpeakerAgentID, Model: replyModel, Usage: turnUsage.snapshot(), Role: "assistant", Content: jsonObject(content), Attachments: reply.Images, GenerationID: assistantControlScopeFrom(modelCtx).GenerationID})
 			conversation := assistantConversation{Shared: shared, ID: req.SessionID, ProjectID: req.ProjectID, Model: req.Model, Effort: req.Effort, Executor: req.Executor, RunID: req.RunID, Messages: stored}
 			conversation.ProjectCredentialIDs = projectCredentialIDs
 			conversation.ProjectCredentialObservations = projectCredentialObservations
@@ -1399,9 +1413,17 @@ func parseAssistantReply(raw, projectID string) (assistantReply, error) {
 		}
 	}
 	parsed, _ := extractJSONObject(raw)
+	var structured json.RawMessage
 	if envelope, ok := parsed.(map[string]any); ok {
-		if structured, exists := envelope["structured_output"]; exists {
-			parsed = structured
+		if value, exists := envelope["structured_output"]; exists {
+			if encoded, err := json.Marshal(value); err == nil {
+				structured = encoded
+			}
+			if result, ok := envelope["result"].(string); ok {
+				if nested, _ := extractJSONObject(result); nested != nil {
+					parsed = nested
+				}
+			}
 		} else if result, ok := envelope["result"].(string); ok {
 			parsed, _ = extractJSONObject(result)
 		}
@@ -1410,7 +1432,10 @@ func parseAssistantReply(raw, projectID string) (assistantReply, error) {
 	if err := json.Unmarshal(b, &reply); err != nil {
 		return reply, err
 	}
-	if strings.TrimSpace(reply.Message) == "" && len(reply.Drafts) == 0 {
+	if len(structured) > 0 {
+		reply.StructuredOutput = structured
+	}
+	if strings.TrimSpace(reply.Message) == "" && len(reply.Drafts) == 0 && len(reply.StructuredOutput) == 0 {
 		return reply, errors.New("invalid reply")
 	}
 	if err := validateAssistantBatch(reply); err != nil {

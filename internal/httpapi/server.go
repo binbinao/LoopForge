@@ -112,14 +112,20 @@ func New(s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, b
 }
 
 func NewWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, basicPass string, notifications *notification.Service) *gin.Engine {
-	return newWithNotifications(s, e, syncSvc, basicUser, basicPass, notifications, nil, nil)
+	return newWithNotifications(s, e, syncSvc, basicUser, basicPass, notifications, nil, nil, nil)
+}
+
+// NewWithAssistantGenerate is the public HTTP seam used by tests to inject a
+// fake AI executor while exercising the real plan, scheduler, engine and API.
+func NewWithAssistantGenerate(s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, basicPass string, notifications *notification.Service, planSvc *schedule.PlanService, generate func(context.Context, string, domain.User) (string, error)) *gin.Engine {
+	return newWithNotifications(s, e, syncSvc, basicUser, basicPass, notifications, nil, nil, generate, planSvc)
 }
 
 // NewWithNotificationsAndPlanService is the wiring seam used by tests to
 // inject a schedule PlanService with a controllable clock, tick interval and
 // fake run launcher while still exercising the public HTTP routes.
 func NewWithNotificationsAndPlanService(s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, basicPass string, notifications *notification.Service, planSvc *schedule.PlanService) *gin.Engine {
-	return newWithNotifications(s, e, syncSvc, basicUser, basicPass, notifications, nil, nil, planSvc)
+	return newWithNotifications(s, e, syncSvc, basicUser, basicPass, notifications, nil, nil, nil, planSvc)
 }
 
 func (b *Background) gate() <-chan struct{} {
@@ -137,11 +143,11 @@ func NewWithNotificationsAndBackground(ctx context.Context, s *repo.Store, e *en
 	router := newWithNotifications(s, e, syncSvc, basicUser, basicPass, notifications, bg, func(h *assistantHandlers, runs *runsHandlers) {
 		h.startSessionJanitor(ctx)
 		h.startAttachmentSweeper(ctx)
-	})
+	}, nil)
 	return router, bg
 }
 
-func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, basicPass string, notifications *notification.Service, bg *Background, startBackground func(*assistantHandlers, *runsHandlers), planSvcOverride ...*schedule.PlanService) *gin.Engine {
+func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, basicPass string, notifications *notification.Service, bg *Background, startBackground func(*assistantHandlers, *runsHandlers), assistantGenerate func(context.Context, string, domain.User) (string, error), planSvcOverride ...*schedule.PlanService) *gin.Engine {
 	knowledgeSvc := knowledge.NewService(s, randomID)
 	knowledgeExec := knowledge.NewExecutor(knowledgeSvc)
 	d := &deps{repo: s, engine: e, sync: syncSvc, authClient: auth.NewClientFromEnv(), knowledgeSvc: knowledgeSvc, knowledgeExec: knowledgeExec, passwordAttempts: newPasswordLimiter()}
@@ -356,9 +362,10 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	})
 
 	api.botIdentities = &botIdentityHandlers{deps: d, publicURL: api.notifications.service.PublicAddress}
-	asst := &assistantHandlers{deps: d, runnerControls: runnerControls, sourceRoot: assistantSourceRoot(), notifications: api.notifications, identities: api.botIdentities, attachmentSweepWake: make(chan struct{}, 1), clarify: stream}
+	asst := &assistantHandlers{deps: d, runnerControls: runnerControls, sourceRoot: assistantSourceRoot(), notifications: api.notifications, identities: api.botIdentities, attachmentSweepWake: make(chan struct{}, 1), clarify: stream, generate: assistantGenerate}
 	e.SelectSOPSandbox = asst.selectSOPSandbox
 	e.GenerateSOPWorkBranch = asst.generateSOPWorkBranch
+	e.ExecuteAssistantTask = asst.ExecuteAssistantTask
 	if schedulerEnabled() {
 		d.schedule.StartAfter(bg.gate())
 		if planSvc != nil {
