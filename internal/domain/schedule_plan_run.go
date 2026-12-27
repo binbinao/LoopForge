@@ -13,12 +13,15 @@ const (
 
 	SchedulePlanRunStatusPending   = "pending"
 	SchedulePlanRunStatusRunning   = "running"
+	SchedulePlanRunStatusQueued    = "queued"
 	SchedulePlanRunStatusSucceeded = "succeeded"
 	SchedulePlanRunStatusFailed    = "failed"
 	SchedulePlanRunStatusCancelled = "cancelled"
 	SchedulePlanRunStatusSkipped   = "skipped"
 
-	SchedulePlanRunSkipMissedGrace = "missed_grace"
+	SchedulePlanRunSkipMissedGrace    = "missed_grace"
+	SchedulePlanRunSkipMaxConcurrent  = "max_concurrent"
+	SchedulePlanRunQueueMaxConcurrent = "max_concurrent"
 
 	MaxSchedulePlanRunIdempotencyKeyLength = 200
 )
@@ -44,6 +47,9 @@ type SchedulePlanRun struct {
 	RunID             string            `json:"runId,omitempty"`
 	Status            string            `json:"status"`
 	SkipReason        string            `json:"skipReason,omitempty"`
+	QueueReason       string            `json:"queueReason,omitempty"`
+	QueuedAt          *time.Time        `json:"queuedAt,omitempty"`
+	QueueSeq          int64             `json:"queueSeq,omitempty"`
 	Error             string            `json:"error,omitempty"`
 	RequestedByUserID int64             `json:"requestedByUserId,omitempty"`
 	RunAsUserID       int64             `json:"runAsUserId,omitempty"`

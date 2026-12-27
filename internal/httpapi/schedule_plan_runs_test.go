@@ -307,8 +307,9 @@ func TestSchedulePlanTimerTriggerIsUniqueAcrossSchedulers(t *testing.T) {
 func TestSchedulePlanManualTriggerIsIdempotentAndUsesFrozenSnapshot(t *testing.T) {
 	f := newPlanRunFixture(t, nil, nil, nil)
 	plan := createPlanRunPlan(t, f, "manual-plan", map[string]any{
-		"description": "manual default input",
-		"parameters":  []map[string]any{{"name": "branch", "type": "string", "default": "main"}},
+		"description":   "manual default input",
+		"parameters":    []map[string]any{{"name": "branch", "type": "string", "default": "main"}},
+		"maxConcurrent": 2,
 	})
 	v2, ok := f.store.Workflow("spr-workflow")
 	if !ok {

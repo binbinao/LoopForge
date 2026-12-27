@@ -53,7 +53,7 @@ func schedulePlanRunRowValues(v domain.SchedulePlanRun) map[string]any {
 		"id": v.ID, "plan_id": v.PlanID, "trigger_key": v.TriggerKey,
 		"status": v.Status, "run_id": v.RunID,
 		"lease_owner": v.LeaseOwner, "lease_until": v.LeaseUntil,
-		"attempts": v.Attempts, "revision": v.Revision,
+		"queue_seq": v.QueueSeq, "attempts": v.Attempts, "revision": v.Revision,
 		"payload": mustJSON(v), "created_at": timePtr(v.CreatedAt), "updated_at": timePtr(v.UpdatedAt),
 	}
 }
@@ -189,12 +189,27 @@ func (r *SchedulePlansRepo) SchedulePlanRunByRunID(runID string) (domain.Schedul
 // trigger ledger row in one transaction per plan. Concurrent schedulers
 // compete on the plan row lock plus the unique (plan_id, trigger_key) index.
 func (r *SchedulePlansRepo) ClaimDueSchedulePlanRuns(now time.Time, leaseOwner string, leaseTTL, grace time.Duration) ([]domain.SchedulePlanRun, error) {
+	admissions, err := r.ClaimDueSchedulePlanRunAdmissions(now, leaseOwner, leaseTTL, grace)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.SchedulePlanRun, 0, len(admissions))
+	for _, admission := range admissions {
+		out = append(out, admission.Ledger)
+	}
+	return out, nil
+}
+
+// ClaimDueSchedulePlanRunAdmissions is ClaimDueSchedulePlanRuns with the
+// concurrency decision and any cancel_previous displaced rows exposed to the
+// scheduler service.
+func (r *SchedulePlansRepo) ClaimDueSchedulePlanRunAdmissions(now time.Time, leaseOwner string, leaseTTL, grace time.Duration) ([]SchedulePlanRunAdmission, error) {
 	now = now.UTC()
 	var rows []schedulePlanRow
 	if err := r.DB.Where("enabled = ? AND archived = ?", boolFlag(true), boolFlag(false)).Order("id ASC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	out := make([]domain.SchedulePlanRun, 0)
+	out := make([]SchedulePlanRunAdmission, 0)
 	for _, row := range rows {
 		var p domain.SchedulePlan
 		if err := json.Unmarshal(row.Payload, &p); err != nil {
@@ -203,25 +218,26 @@ func (r *SchedulePlansRepo) ClaimDueSchedulePlanRuns(now time.Time, leaseOwner s
 		if !p.Enabled || p.ArchivedAt != nil || p.NextRunAt == nil || p.NextRunAt.After(now) {
 			continue
 		}
-		ledger, ok, err := r.claimDueSchedulePlan(p.ID, now, leaseOwner, leaseTTL, grace)
+		admission, ok, err := r.claimDueSchedulePlan(p.ID, now, leaseOwner, leaseTTL, grace)
 		if err != nil {
 			return nil, err
 		}
 		if ok {
-			out = append(out, ledger)
+			out = append(out, admission)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].ScheduledFor != nil && out[j].ScheduledFor != nil && !out[i].ScheduledFor.Equal(*out[j].ScheduledFor) {
-			return out[i].ScheduledFor.Before(*out[j].ScheduledFor)
+		left, right := out[i].Ledger, out[j].Ledger
+		if left.ScheduledFor != nil && right.ScheduledFor != nil && !left.ScheduledFor.Equal(*right.ScheduledFor) {
+			return left.ScheduledFor.Before(*right.ScheduledFor)
 		}
-		return out[i].ID < out[j].ID
+		return left.ID < right.ID
 	})
 	return out, nil
 }
 
-func (r *SchedulePlansRepo) claimDueSchedulePlan(planID string, now time.Time, leaseOwner string, leaseTTL, grace time.Duration) (domain.SchedulePlanRun, bool, error) {
-	var out domain.SchedulePlanRun
+func (r *SchedulePlansRepo) claimDueSchedulePlan(planID string, now time.Time, leaseOwner string, leaseTTL, grace time.Duration) (SchedulePlanRunAdmission, bool, error) {
+	var out SchedulePlanRunAdmission
 	created := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		var row schedulePlanRow
@@ -253,7 +269,7 @@ func (r *SchedulePlansRepo) claimDueSchedulePlan(planID string, now time.Time, l
 		if existing, found, err := r.schedulePlanRunByTriggerTx(tx, p.ID, triggerKey); err != nil {
 			return err
 		} else if found {
-			out = existing
+			out = SchedulePlanRunAdmission{Ledger: existing}
 			return upsert(tx, "schedule_plans", schedulePlanRowValues(p))
 		}
 
@@ -278,25 +294,20 @@ func (r *SchedulePlansRepo) claimDueSchedulePlan(planID string, now time.Time, l
 			ledger.Status = domain.SchedulePlanRunStatusSkipped
 			ledger.SkipReason = domain.SchedulePlanRunSkipMissedGrace
 			ledger.FinishedAt = &finished
-		} else {
-			ledger.Status = domain.SchedulePlanRunStatusPending
-			ledger.LeaseOwner = leaseOwner
-			until := now.Add(leaseTTL)
-			ledger.LeaseUntil = &until
-			ledger.Attempts = 1
 		}
-		if err := tx.Table("schedule_plan_runs").Create(schedulePlanRunRowValues(ledger)).Error; err != nil {
+		admitted, inserted, cancelled, err := r.admitSchedulePlanRunTx(tx, p, ledger, now, leaseOwner, leaseTTL)
+		if err != nil {
 			return err
 		}
 		if err := upsert(tx, "schedule_plans", schedulePlanRowValues(p)); err != nil {
 			return err
 		}
-		out = ledger
-		created = true
+		out = SchedulePlanRunAdmission{Ledger: admitted, Created: inserted, Cancelled: cancelled}
+		created = inserted
 		return nil
 	})
 	if err != nil {
-		return domain.SchedulePlanRun{}, false, err
+		return SchedulePlanRunAdmission{}, false, err
 	}
 	return out, created, nil
 }
@@ -367,17 +378,27 @@ func (r *SchedulePlansRepo) claimPendingSchedulePlanRun(id string, now time.Time
 // snapshot. Repeated calls with the same idempotency key return the original
 // ledger row without creating a second trigger.
 func (r *SchedulePlansRepo) CreateManualSchedulePlanRun(planID, idempotencyKey string, parameters map[string]string, requestedByUserID int64, leaseOwner string, leaseTTL time.Duration, now time.Time) (domain.SchedulePlanRun, bool, error) {
+	admission, err := r.AdmitManualSchedulePlanRun(planID, idempotencyKey, parameters, requestedByUserID, leaseOwner, leaseTTL, now)
+	if err != nil {
+		return domain.SchedulePlanRun{}, false, err
+	}
+	return admission.Ledger, admission.Created, nil
+}
+
+// AdmitManualSchedulePlanRun records a manual trigger under the plan's
+// concurrency policy. Repeated calls with the same idempotency key return the
+// original ledger row without consuming another slot.
+func (r *SchedulePlansRepo) AdmitManualSchedulePlanRun(planID, idempotencyKey string, parameters map[string]string, requestedByUserID int64, leaseOwner string, leaseTTL time.Duration, now time.Time) (SchedulePlanRunAdmission, error) {
 	now = now.UTC()
 	planID = strings.TrimSpace(planID)
 	idempotencyKey = strings.TrimSpace(idempotencyKey)
 	if len(idempotencyKey) > domain.MaxSchedulePlanRunIdempotencyKeyLength {
-		return domain.SchedulePlanRun{}, false, fmt.Errorf("idempotency key is too long")
+		return SchedulePlanRunAdmission{}, fmt.Errorf("idempotency key is too long")
 	}
 	if idempotencyKey == "" {
 		idempotencyKey = newSchedulePlanRunRequestID()
 	}
-	var out domain.SchedulePlanRun
-	created := false
+	var out SchedulePlanRunAdmission
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		var row schedulePlanRow
 		if err := r.locking(tx).Where("id = ?", planID).First(&row).Error; err != nil {
@@ -394,7 +415,7 @@ func (r *SchedulePlansRepo) CreateManualSchedulePlanRun(planID, idempotencyKey s
 		if existing, found, err := r.schedulePlanRunByTriggerTx(tx, p.ID, triggerKey); err != nil {
 			return err
 		} else if found {
-			out = existing
+			out = SchedulePlanRunAdmission{Ledger: existing}
 			return nil
 		}
 		if p.ArchivedAt != nil {
@@ -414,23 +435,19 @@ func (r *SchedulePlansRepo) CreateManualSchedulePlanRun(planID, idempotencyKey s
 			TriggerOrigin: domain.SchedulePlanTriggerOriginManual, TriggerKey: triggerKey,
 			IdempotencyKey: idempotencyKey, Parameters: resolved,
 			RequestedByUserID: requestedByUserID, RunAsUserID: runAs,
-			Status:     domain.SchedulePlanRunStatusPending,
-			LeaseOwner: leaseOwner, Attempts: 1,
 			CreatedAt: now, UpdatedAt: now, Revision: 1,
 		}
-		until := now.Add(leaseTTL)
-		ledger.LeaseUntil = &until
-		if err := tx.Table("schedule_plan_runs").Create(schedulePlanRunRowValues(ledger)).Error; err != nil {
+		admitted, inserted, cancelled, err := r.admitSchedulePlanRunTx(tx, p, ledger, now, leaseOwner, leaseTTL)
+		if err != nil {
 			return err
 		}
-		out = ledger
-		created = true
+		out = SchedulePlanRunAdmission{Ledger: admitted, Created: inserted, Cancelled: cancelled}
 		return nil
 	})
 	if err != nil {
-		return domain.SchedulePlanRun{}, false, err
+		return SchedulePlanRunAdmission{}, err
 	}
-	return out, created, nil
+	return out, nil
 }
 
 // RenewSchedulePlanRunLease extends the materialization lease owned by
@@ -590,21 +607,15 @@ func (r *SchedulePlansRepo) CancelPendingSchedulePlanRun(id string, now time.Tim
 		if err != nil {
 			return err
 		}
-		if current.Terminal() || current.Status != domain.SchedulePlanRunStatusPending {
+		if current.Terminal() || (current.Status != domain.SchedulePlanRunStatusPending && current.Status != domain.SchedulePlanRunStatusQueued) {
 			out = current
 			return nil
 		}
-		current.Status = domain.SchedulePlanRunStatusCancelled
-		finished := now
-		current.FinishedAt = &finished
-		current.LeaseOwner = ""
-		current.LeaseUntil = nil
-		current.UpdatedAt = now
-		current.Revision++
-		if err := upsert(tx, "schedule_plan_runs", schedulePlanRunRowValues(current)); err != nil {
+		updated, err := r.cancelSchedulePlanRunTx(tx, current, now)
+		if err != nil {
 			return err
 		}
-		out = current
+		out = updated
 		changed = true
 		return nil
 	})
