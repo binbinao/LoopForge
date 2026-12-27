@@ -110,55 +110,180 @@ func ManualSchedulePlanRunTriggerKey(idempotencyKey string) string {
 }
 
 // ResolveSchedulePlanRunParameters merges declared defaults with trigger
-// overrides. Secret parameters never receive plaintext values: an override
-// must already be a secret reference. Unknown parameter names are rejected.
+// overrides and validates required/type rules. Secret parameters never
+// receive plaintext values: only canonical ${secret:NAME} references are
+// persisted in the trigger snapshot. Unknown names are rejected.
 func ResolveSchedulePlanRunParameters(plan SchedulePlan, overrides map[string]string) (map[string]string, error) {
 	declared := make(map[string]SchedulePlanParameter, len(plan.Parameters))
+	for _, p := range plan.Parameters {
+		p.Name = strings.TrimSpace(p.Name)
+		if p.Name == "" {
+			continue
+		}
+		declared[p.Name] = p
+	}
+	for rawName, value := range overrides {
+		name := strings.TrimSpace(rawName)
+		if _, ok := declared[name]; !ok {
+			return nil, fmt.Errorf("未知的计划参数 %q", name)
+		}
+		if p := declared[name]; !(p.Secret || strings.TrimSpace(p.SecretRef) != "") {
+			if strings.TrimSpace(value) == "" {
+				continue
+			}
+			if _, err := normalizeScheduleParameter(ScheduleParameter{Name: p.Name, Label: p.Label, Type: p.Type, Required: p.Required}, value, false); err != nil {
+				return nil, fmt.Errorf("参数 %q: %v", p.Name, err)
+			}
+		}
+	}
+	out := make(map[string]string)
 	for _, p := range plan.Parameters {
 		name := strings.TrimSpace(p.Name)
 		if name == "" {
 			continue
 		}
-		declared[name] = p
-	}
-	out := make(map[string]string)
-	for name, p := range declared {
+		raw, overridden := overrides[name]
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			// Tolerate whitespace around override keys supplied by callers.
+			for key, value := range overrides {
+				if strings.TrimSpace(key) == name && strings.TrimSpace(value) != "" {
+					raw, overridden = strings.TrimSpace(value), true
+					break
+				}
+			}
+		}
 		if p.Secret || strings.TrimSpace(p.SecretRef) != "" {
-			continue
-		}
-		if p.Default != "" {
-			out[name] = p.Default
-		}
-	}
-	for rawName, value := range overrides {
-		name := strings.TrimSpace(rawName)
-		p, ok := declared[name]
-		if !ok {
-			return nil, fmt.Errorf("未知的计划参数 %q", name)
-		}
-		value = strings.TrimSpace(value)
-		if p.Secret || strings.TrimSpace(p.SecretRef) != "" {
-			if value == "" {
-				delete(out, name)
+			ref := strings.TrimSpace(p.SecretRef)
+			if overridden && raw != "" {
+				normalized, ok := NormalizeSchedulePlanSecretRef(raw)
+				if !ok {
+					return nil, fmt.Errorf("机密参数 %q 只接受机密引用，不接受明文", name)
+				}
+				ref = normalized
+			}
+			if ref == "" {
+				if p.Required {
+					return nil, fmt.Errorf("必填机密参数 %q 缺少秘密引用", name)
+				}
 				continue
 			}
-			ref, ok := NormalizeSchedulePlanSecretRef(value)
+			normalized, ok := NormalizeSchedulePlanSecretRef(ref)
 			if !ok {
-				return nil, fmt.Errorf("机密参数 %q 只接受机密引用，不接受明文", name)
+				return nil, fmt.Errorf("机密参数 %q 的秘密引用格式无效", name)
 			}
-			out[name] = ref
+			out[name] = normalized
 			continue
 		}
-		if value == "" {
-			delete(out, name)
-			continue
+		value := raw
+		if !overridden || value == "" {
+			value = p.Default
 		}
-		out[name] = value
+		normalized, err := normalizeScheduleParameter(ScheduleParameter{Name: p.Name, Label: p.Label, Type: p.Type, Required: p.Required, Default: p.Default}, value, true)
+		if err != nil {
+			return nil, fmt.Errorf("参数 %q: %v", name, err)
+		}
+		if normalized != "" {
+			out[name] = normalized
+		}
 	}
 	if len(out) == 0 {
 		return nil, nil
 	}
 	return out, nil
+}
+
+// SchedulePlanRunInputsSnapshot builds the redacted parameter snapshot frozen
+// onto a run. Secret entries are stored as canonical references only.
+func SchedulePlanRunInputsSnapshot(plan SchedulePlan, resolved map[string]string) *SchedulePlanRunInputs {
+	if len(plan.Parameters) == 0 && len(resolved) == 0 {
+		return nil
+	}
+	snapshot := &SchedulePlanRunInputs{
+		Definitions: append([]SchedulePlanParameter(nil), plan.Parameters...),
+	}
+	if len(resolved) > 0 {
+		snapshot.Parameters = make(map[string]string, len(resolved))
+		for key, value := range resolved {
+			snapshot.Parameters[key] = value
+		}
+	}
+	for i := range snapshot.Definitions {
+		p := &snapshot.Definitions[i]
+		if p.Secret || p.SecretRef != "" {
+			if ref, ok := NormalizeSchedulePlanSecretRef(p.SecretRef); ok {
+				p.SecretRef = ref
+			}
+			p.Default = ""
+		}
+	}
+	return snapshot
+}
+
+// SchedulePlanSecretName extracts the secret name from a canonical reference.
+func SchedulePlanSecretName(ref string) (string, bool) {
+	normalized, ok := NormalizeSchedulePlanSecretRef(ref)
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(normalized, "${secret:"), "}"), true
+}
+
+// ResolveSchedulePlanExecutionParameters resolves the frozen parameter schema
+// and snapshot into runtime values. Non-secret values stay as stored; secret
+// references are resolved through lookup only at execution time. The returned
+// values map contains secrets for execution, so callers must never persist it.
+func ResolveSchedulePlanExecutionParameters(inputs *SchedulePlanRunInputs, lookup func(string) (string, bool)) (values map[string]string, secrets map[string]string, err error) {
+	values = make(map[string]string)
+	if inputs == nil {
+		return values, nil, nil
+	}
+	secrets = make(map[string]string)
+	for _, p := range inputs.Definitions {
+		name := strings.TrimSpace(p.Name)
+		if name == "" {
+			continue
+		}
+		stored := ""
+		if inputs.Parameters != nil {
+			stored = strings.TrimSpace(inputs.Parameters[name])
+		}
+		if p.Secret || strings.TrimSpace(p.SecretRef) != "" {
+			ref := stored
+			if ref == "" {
+				ref = strings.TrimSpace(p.SecretRef)
+			}
+			normalized, ok := NormalizeSchedulePlanSecretRef(ref)
+			if !ok {
+				if p.Required {
+					return nil, nil, fmt.Errorf("必填机密参数 %q 缺少秘密引用", name)
+				}
+				values[name] = ""
+				continue
+			}
+			secretName, ok := SchedulePlanSecretName(normalized)
+			if !ok {
+				return nil, nil, fmt.Errorf("机密参数 %q 的秘密引用格式无效", name)
+			}
+			value, ok := lookup(secretName)
+			if !ok || value == "" {
+				return nil, nil, fmt.Errorf("机密参数 %q 引用的秘密 %s 未配置", name, secretName)
+			}
+			values[name] = value
+			secrets[name] = value
+			continue
+		}
+		value := stored
+		if value == "" {
+			value = p.Default
+		}
+		normalized, err := normalizeScheduleParameter(ScheduleParameter{Name: p.Name, Label: p.Label, Type: p.Type, Required: p.Required, Default: p.Default}, value, true)
+		if err != nil {
+			return nil, nil, fmt.Errorf("参数 %q: %v", name, err)
+		}
+		values[name] = normalized
+	}
+	return values, secrets, nil
 }
 
 // SchedulePlanRunInput derives a deterministic LOOP input from the frozen

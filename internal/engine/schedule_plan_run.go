@@ -45,6 +45,11 @@ func (e *Engine) StartSchedulePlanRun(ctx context.Context, launch domain.Schedul
 	if runAs <= 0 {
 		runAs = launch.RequestedByUserID
 	}
+	resolvedParameters, err := domain.ResolveSchedulePlanRunParameters(plan, launch.Parameters)
+	if err != nil {
+		return domain.Run{}, err
+	}
+	wf.SchedulePlanInputs = domain.SchedulePlanRunInputsSnapshot(plan, resolvedParameters)
 	executionContext := domain.TelemetryContext{
 		ProjectID:         strings.TrimSpace(plan.ProjectID),
 		ResponsibleUserID: runAs,

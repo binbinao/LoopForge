@@ -224,6 +224,9 @@ func NormalizeAndValidateSchedulePlan(p *SchedulePlan) error {
 		}
 		known[param.Name] = true
 	}
+	if err := ValidateSchedulePlanBindings(*p); err != nil {
+		return err
+	}
 	if strings.TrimSpace(p.ConcurrencyPolicy) == "" {
 		p.ConcurrencyPolicy = ConcurrencyPolicySkip
 	}
