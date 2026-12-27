@@ -149,6 +149,41 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 			resumed = append(resumed, r.ID)
 			continue
 		}
+		if listed.Status == "waiting" && !listed.CancelRequested {
+			r, ok := e.repo.RunProgress(listed.ID)
+			if ok && r.Status == "waiting" && r.HasRetryingNode() {
+				due, hasRetry := nextRetryAt(workflowForRun(e.repo, r), r)
+				if !hasRetry || e.clockNow().Before(due) {
+					continue
+				}
+				if r.OwnerInstanceID != "" && r.LeaseUntil.After(time.Now().UTC()) && !e.ownsRun(r) {
+					continue
+				}
+				acquired, err := e.acquireLease(r)
+				if err != nil {
+					continue
+				}
+				updated := e.updateRunAt(r.ID, false, func(current *domain.Run) {
+					if current.Generation != acquired.Generation || !e.ownsRun(*current) || current.Status != "waiting" || current.CancelRequested {
+						return
+					}
+					current.Status = "running"
+					e.event(current, "", "run.resumed", "重试退避结束，继续执行")
+				})
+				fresh, still := e.repo.RunState(r.ID)
+				if !updated || !still || fresh.Status != "running" || fresh.CancelRequested {
+					_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
+					continue
+				}
+				ctx, claimed := e.claimResumption(acquired)
+				if !claimed {
+					continue
+				}
+				go e.execute(ctx, r.ID)
+				resumed = append(resumed, r.ID)
+				continue
+			}
+		}
 		if listed.Status == "waiting" && listed.CancelRequested {
 			r, ok := e.repo.RunProgress(listed.ID)
 			if !ok || r.Status != "waiting" || !r.CancelRequested {

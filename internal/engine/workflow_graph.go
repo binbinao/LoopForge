@@ -261,6 +261,15 @@ func validateNode(workflowID string, n domain.WorkflowNode) error {
 	if n.RetryStrategy != "" && n.RetryStrategy != "targeted_fix" && n.RetryStrategy != "full_redo" {
 		return fmt.Errorf("node %s has invalid retryStrategy %q", n.ID, n.RetryStrategy)
 	}
+	if n.TimeoutSeconds < 0 || n.TimeoutSeconds > 7*24*3600 {
+		return fmt.Errorf("node %s timeoutSeconds must be between 0 and %d", n.ID, 7*24*3600)
+	}
+	if n.TimeoutMinutes < 0 || n.TimeoutMinutes > 7*24*60 {
+		return fmt.Errorf("node %s timeoutMinutes must be between 0 and %d", n.ID, 7*24*60)
+	}
+	if n.RetryBackoffSeconds < 0 || n.RetryBackoffSeconds > 3600 {
+		return fmt.Errorf("node %s retryBackoffSeconds must be between 0 and 3600", n.ID)
+	}
 	if err := validateJoinRule(n); err != nil {
 		return err
 	}

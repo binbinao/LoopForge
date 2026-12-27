@@ -158,7 +158,16 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		if r.Generation != generation || !e.ownsRun(r) {
 			return
 		}
+		if !r.PlanDeadline.IsZero() && !e.clockNow().Before(r.PlanDeadline) {
+			msg := lang.Text("计划运行超过最大执行时长", "Plan run exceeded its maximum duration.")
+			stopNodes()
+			e.failPlanTimeout(runID, generation, msg)
+			return
+		}
 		wf := workflowForRun(e.repo, r)
+		if changed, _ := e.promoteDueRetries(runID, generation, wf); changed {
+			continue
+		}
 		e.reconcileNodeExecutions(runID)
 		if nodeID := missingRouteDecision(wf, r); nodeID != "" {
 			// Recheck under the state lock: a concurrent retry may already have
@@ -229,6 +238,22 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 			continue
 		}
 		if len(ready) == 0 {
+			if _, ok := nextRetryAt(wf, r); ok {
+				// A backoff retry parks like an approval gate so no worker
+				// heartbeat or lease is held while the node is waiting.
+				e.stateMu.Lock()
+				parked, err := e.repo.ParkRunForApproval(r, len(pauseCheckpoints(r)) == 0)
+				e.stateMu.Unlock()
+				if err != nil {
+					log.Printf("park run %s for retry backoff: %v", runID, err)
+					time.Sleep(80 * time.Millisecond)
+				}
+				if parked {
+					e.publish(runID)
+					return
+				}
+				continue
+			}
 			if allSucceeded(wf, r) {
 				rework, err := e.integrateScheduledRun(runID)
 				if err != nil {
@@ -547,28 +572,44 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			// A fresh attempt must not show the previous attempt's output next
 			// to its own error; failure paths only fill an empty Output.
 			nr.Output = ""
+			nr.Decision = nil
 		}
 		executionAttempt = nr.Attempt
 		nr.StartedAt = time.Now().UTC()
 		nr.GateResult = nil
 		nr.RouteDecision = nil
 		nr.SkipReason = ""
+		nr.RetryBackoffUntil = time.Time{}
+		nr.TimeoutSeconds = int(nodeExecutionTimeout(node) / time.Second)
 		e.event(r, node.ID, "node.started", node.Name+lang.Text(" 开始执行", " started"))
 	})
 	if !stored || !started {
 		return
 	}
-	ctx, cancelNode := context.WithCancel(ctx)
+	timeoutNode := node
+	ctx, cancelNode, timeoutState := e.withNodeTimeout(ctx, timeoutNode)
 	defer cancelNode()
 	defer e.registerNodeExecution(runID, node.ID, executionAttempt, cancelNode)()
+	timeoutState.setOnFired(func() {
+		if timeoutNode.Type == "sop" {
+			if current, ok := e.repo.RunState(runID); ok {
+				if nr := current.Nodes[timeoutNode.ID]; nr != nil && nr.ChildRunID != "" {
+					_ = e.Cancel(nr.ChildRunID)
+				}
+			}
+		}
+		e.nodeFailedAt(runID, timeoutNode, executionAttempt, executionGeneration, nodeTimeoutError(ctx), false)
+	})
 	failNode := func(err error, allowReject bool) {
 		if err == nil {
 			return
 		}
-		if ctx.Err() != nil {
+		if timeoutErr := nodeTimeoutError(ctx); timeoutErr != nil {
+			err = timeoutErr
+		} else if ctx.Err() != nil {
 			return
 		}
-		if runtime.IsSandboxInterrupt(err) {
+		if runtime.IsSandboxInterrupt(err) && nodeTimeoutError(ctx) == nil {
 			e.requeueInterruptedNode(runID, node.ID, executionAttempt, executionGeneration)
 			return
 		}
@@ -1489,12 +1530,20 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		loopFeedback = err.Error()
 		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "orchestration", Name: "agent.loop", Phase: "progress", Message: fmt.Sprintf(lang.Text("第 %d 轮未通过，进入自修正", "Attempt %d failed. Starting self-correction."), iteration), Attributes: map[string]any{"iteration": iteration, "maxIterations": maxIterations, "feedback": loopFeedback}})
 	}
+	if timeoutErr := nodeTimeoutError(ctx); timeoutErr != nil {
+		failNode(timeoutErr, nodeRejects(node))
+		return
+	}
 	if err != nil && ctx.Err() != nil {
 		return
 	}
 	e.attachLoopRetro(runID, node.ID, retroWorkspace, lastIteration, err, failedAction)
 	if err != nil {
 		frozen := e.freezeAvailableArtifacts(runID, effectiveNode, executionAttempt, executionGeneration, sb.Workspace(), outputs, output)
+		if timeoutErr := nodeTimeoutError(ctx); timeoutErr != nil {
+			failNode(timeoutErr, nodeRejects(node))
+			return
+		}
 		if ctx.Err() != nil || runtime.IsSandboxInterrupt(err) {
 			if ctx.Err() == nil {
 				e.requeueInterruptedNode(runID, node.ID, executionAttempt, executionGeneration)
@@ -1636,18 +1685,22 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 	}
+	if timeoutErr := nodeTimeoutError(ctx); timeoutErr != nil {
+		failNode(timeoutErr, nodeRejects(node))
+		return
+	}
 	decision, routeErr := e.decideNodeRoute(ctx, runID, wf, node, route, artifacts)
 	if routeErr != nil {
 		failNode(routeErr, false)
 		return
 	}
-	if !shouldCommitNodeOutcome(current, current.Nodes[node.ID], executionGeneration, executionAttempt, true) {
+	if nodeTimeoutError(ctx) != nil || !shouldCommitNodeOutcome(current, current.Nodes[node.ID], executionGeneration, executionAttempt, true) || current.Nodes[node.ID].Attempt != executionAttempt {
 		return
 	}
 	var outcomeNode *domain.NodeRun
 	commit := func(r *domain.Run) {
 		nr := r.Nodes[node.ID]
-		if !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, true) {
+		if nodeTimeoutError(ctx) != nil || !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, true) || nr.Attempt != executionAttempt {
 			return
 		}
 		outcomeNode = nr
@@ -1667,6 +1720,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		} else {
 			nr.Status = "succeeded"
 			nr.FinishedAt = time.Now().UTC()
+			recordNodeAttemptAt(nr, nr.Attempt, "succeeded", nil, false, nr.FinishedAt)
 			e.event(r, node.ID, "node.succeeded", node.Name+lang.Text(" 已完成", " completed"))
 		}
 	}

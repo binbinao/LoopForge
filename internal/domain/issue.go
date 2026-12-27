@@ -412,21 +412,34 @@ type IssueComment struct {
 	CreatedAt  time.Time `json:"createdAt"`
 }
 
+// ActionActor identifies the authenticated person or service that made a
+// human control decision. It is filled server-side and never trusted from the
+// request body.
+type ActionActor struct {
+	ID        int64  `json:"id,omitempty"`
+	LoginName string `json:"loginName,omitempty"`
+	Name      string `json:"name,omitempty"`
+}
+
 type RejectRequest struct {
-	Expected *NodeDecisionExpectation `json:"expected,omitempty"`
-	NodeID   string                   `json:"nodeId"`
-	TargetID string                   `json:"targetId"`
-	Reason   string                   `json:"reason"`
-	Context  string                   `json:"context,omitempty"`
+	Expected       *NodeDecisionExpectation `json:"expected,omitempty"`
+	NodeID         string                   `json:"nodeId"`
+	TargetID       string                   `json:"targetId"`
+	Reason         string                   `json:"reason"`
+	Context        string                   `json:"context,omitempty"`
+	Actor          ActionActor              `json:"-"`
+	IdempotencyKey string                   `json:"idempotencyKey,omitempty"`
 }
 
 // HumanDecision is the shared payload for approve / retry so operators can
 // attach extra facts (failed test names, links) that later nodes will see.
 type HumanDecision struct {
-	Expected *NodeDecisionExpectation `json:"expected,omitempty"`
-	NodeID   string                   `json:"nodeId"`
-	Reason   string                   `json:"reason,omitempty"`
-	Context  string                   `json:"context,omitempty"`
+	Expected       *NodeDecisionExpectation `json:"expected,omitempty"`
+	NodeID         string                   `json:"nodeId"`
+	Reason         string                   `json:"reason,omitempty"`
+	Context        string                   `json:"context,omitempty"`
+	Actor          ActionActor              `json:"-"`
+	IdempotencyKey string                   `json:"idempotencyKey,omitempty"`
 }
 
 // NodeDecisionExpectation binds a workbench action to the attempt being viewed.

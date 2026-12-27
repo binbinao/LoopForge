@@ -108,12 +108,20 @@ func (e *Engine) executeAssistantTaskNode(ctx context.Context, runID string, lea
 		}
 	}
 	result, err := e.ExecuteAssistantTask(execCtx, req)
+	if timeoutErr := nodeTimeoutError(ctx); timeoutErr != nil {
+		fail(timeoutErr)
+		return
+	}
 	if err != nil {
 		fail(err)
 		return
 	}
 	if errors.Is(execCtx.Err(), context.DeadlineExceeded) {
-		fail(fmt.Errorf("assistant_task 执行超时: %w", context.DeadlineExceeded))
+		if timeoutErr := nodeTimeoutError(ctx); timeoutErr != nil {
+			fail(timeoutErr)
+		} else {
+			fail(fmt.Errorf("assistant_task 执行超时: %w", context.DeadlineExceeded))
+		}
 		return
 	}
 	output := strings.TrimSpace(result.Output)
@@ -161,13 +169,16 @@ func (e *Engine) executeAssistantTaskNode(ctx context.Context, runID string, lea
 		outputArtifactID = outputID
 		structuredArtifactID = structuredID
 	}
+	if nodeTimeoutError(ctx) != nil {
+		return
+	}
 	current, ok := e.repo.RunProgress(runID)
-	if !ok || !shouldCommitNodeOutcome(current, current.Nodes[node.ID], generation, attempt, true) {
+	if !ok || !shouldCommitNodeOutcome(current, current.Nodes[node.ID], generation, attempt, true) || current.Nodes[node.ID].Attempt != attempt {
 		return
 	}
 	commit := func(r *domain.Run) {
 		nr := r.Nodes[node.ID]
-		if !shouldCommitNodeOutcome(*r, nr, generation, attempt, true) {
+		if nodeTimeoutError(ctx) != nil || !shouldCommitNodeOutcome(*r, nr, generation, attempt, true) || nr.Attempt != attempt {
 			return
 		}
 		r.Artifacts = append(r.Artifacts, artifacts...)
@@ -181,6 +192,7 @@ func (e *Engine) executeAssistantTaskNode(ctx context.Context, runID string, lea
 		nr.Provider = result.Provider
 		nr.Status = "succeeded"
 		nr.FinishedAt = time.Now().UTC()
+		recordNodeAttemptAt(nr, nr.Attempt, "succeeded", nil, false, nr.FinishedAt)
 		applyUsage(r, nr, result.SessionID, result.Usage)
 		e.event(r, node.ID, "node.succeeded", node.Name+lang.Text(" 已完成", " completed"))
 	}

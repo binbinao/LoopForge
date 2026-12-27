@@ -82,10 +82,11 @@ func (h *schedulePlansHandlers) syncSchedulePlanRunForRead(ledger domain.Schedul
 	}
 	rootCause, blocked := domain.RunFailureSummary(run.WorkflowSnapshot, run)
 	if !domain.TerminalRunStatus(run.Status) {
-		if rootCause == ledger.RootCauseNodeID && slices.Equal(blocked, ledger.BlockedNodeIDs) {
+		status := domain.SchedulePlanRunStatusForRun(run)
+		if status == ledger.Status && rootCause == ledger.RootCauseNodeID && slices.Equal(blocked, ledger.BlockedNodeIDs) {
 			return ledger
 		}
-		updated, err := h.repo.SyncSchedulePlanRunFromRun(ledger.ID, "", "", rootCause, blocked, run.UpdatedAt, run.UpdatedAt)
+		updated, err := h.repo.SyncSchedulePlanRunFromRun(ledger.ID, status, "", rootCause, blocked, run.UpdatedAt, run.UpdatedAt)
 		if err != nil {
 			return ledger
 		}
