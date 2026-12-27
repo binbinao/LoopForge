@@ -16,6 +16,19 @@ func TestValidateAssistantTaskNodeRequiresPromptOrPinnedSharedTask(t *testing.T)
 	if err := ValidateAssistantTaskNode(prompt); err != nil {
 		t.Fatalf("prompt-only assistant_task rejected: %v", err)
 	}
+	repository := prompt
+	repository.RepositoryID = "repo-1"
+	if err := ValidateAssistantTaskNode(repository); err == nil {
+		t.Fatal("repository context without workspace mode accepted")
+	}
+	repository.WorkspaceMode = AssistantModePlatform
+	if err := ValidateAssistantTaskNode(repository); err == nil {
+		t.Fatal("repository context in platform mode accepted")
+	}
+	repository.WorkspaceMode = AssistantModeWorkspace
+	if err := ValidateAssistantTaskNode(repository); err != nil {
+		t.Fatalf("repository context in workspace mode rejected: %v", err)
+	}
 	shared := base
 	shared.SharedTaskID = "shared-task"
 	if err := ValidateAssistantTaskNode(shared); err == nil || !strings.Contains(err.Error(), "sharedTaskVersion") {
