@@ -259,6 +259,16 @@ type WorkflowDefinition struct {
 	// RoutingRoleFingerprints records the role definitions of artifact-routing
 	// nodes when a Run starts or explicitly refreshes its SOP.
 	RoutingRoleFingerprints map[string]string `json:"routingRoleFingerprints,omitempty"`
+	// SchedulePlanInputs freezes resolved schedule plan inputs onto a run
+	// snapshot. Secret parameters retain only their ${secret:NAME} reference.
+	SchedulePlanInputs *SchedulePlanRunInputs `json:"schedulePlanInputs,omitempty"`
+}
+
+// SchedulePlanRunInputs is the redacted audit snapshot of resolved plan
+// parameters. Secret values are never stored here; only canonical references.
+type SchedulePlanRunInputs struct {
+	Parameters  map[string]string       `json:"parameters,omitempty"`
+	Definitions []SchedulePlanParameter `json:"definitions,omitempty"`
 }
 
 // UnmarshalJSON migrates the pre-workflow-sandbox shape while the legacy node

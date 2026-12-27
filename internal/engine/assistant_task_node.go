@@ -14,10 +14,15 @@ import (
 )
 
 func (e *Engine) executeAssistantTaskNode(ctx context.Context, runID string, lease domain.Run, wf domain.WorkflowDefinition, node domain.WorkflowNode, attempt, generation int, failNode func(error, bool), lang locale.Language) {
+	_, planSecrets, resolveErr := resolvePlanRuntimeValues(wf)
 	fail := func(err error) {
 		if err != nil {
-			failNode(err, false)
+			failNode(redactPlanError(err, planSecrets), false)
 		}
+	}
+	if resolveErr != nil {
+		fail(resolveErr)
+		return
 	}
 	if err := domain.ValidateAssistantTaskNode(node); err != nil {
 		fail(err)
@@ -135,6 +140,27 @@ func (e *Engine) executeAssistantTaskNode(ctx context.Context, runID string, lea
 	if output == "" && len(structured) > 0 {
 		output = string(structured)
 	}
+	output = redactPlanSecrets(output, planSecrets)
+	if len(structured) > 0 {
+		structured = redactPlanJSON(structured, planSecrets)
+	}
+	var (
+		artifacts            []domain.Artifact
+		outputArtifactID     string
+		structuredArtifactID string
+	)
+	if wf.SchedulePlanInputs != nil || lease.SchedulePlanID != "" {
+		displayOutput, structuredOut, planArtifacts, outputID, structuredID, extErr := e.externalizePlanNodeOutputs(runID, node.ID, attempt, output, structured, planSecrets)
+		if extErr != nil {
+			fail(extErr)
+			return
+		}
+		output = displayOutput
+		structured = structuredOut
+		artifacts = planArtifacts
+		outputArtifactID = outputID
+		structuredArtifactID = structuredID
+	}
 	current, ok := e.repo.RunProgress(runID)
 	if !ok || !shouldCommitNodeOutcome(current, current.Nodes[node.ID], generation, attempt, true) {
 		return
@@ -144,8 +170,11 @@ func (e *Engine) executeAssistantTaskNode(ctx context.Context, runID string, lea
 		if !shouldCommitNodeOutcome(*r, nr, generation, attempt, true) {
 			return
 		}
+		r.Artifacts = append(r.Artifacts, artifacts...)
 		nr.Output = output
+		nr.OutputArtifact = outputArtifactID
 		nr.StructuredOutput = structured
+		nr.StructuredArtifact = structuredArtifactID
 		nr.Error = ""
 		nr.SessionID = result.SessionID
 		nr.Model = result.Model

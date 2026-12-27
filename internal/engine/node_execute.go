@@ -584,6 +584,19 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 	}
+	if latest, ok := e.repo.RunProgress(runID); ok {
+		currentLease = latest
+	}
+	boundNode, planSecrets, planInputSnapshot, bindErr := e.bindSchedulePlanNode(wf, currentLease, node)
+	if bindErr != nil {
+		failNode(bindErr, false)
+		return
+	}
+	node = boundNode
+	if snapErr := e.storePlanNodeInputSnapshot(runID, node.ID, executionAttempt, executionGeneration, planInputSnapshot); snapErr != nil {
+		failNode(snapErr, false)
+		return
+	}
 	if currentLease.ExecutionContext.IsEvolutionReplay() {
 		if err := e.validateEvolutionReplayDefinition(wf, currentLease.RepositoryContexts()); err != nil {
 			failNode(err, false)
@@ -1032,6 +1045,8 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if runErr == nil && strings.TrimSpace(rawOutput) == "" {
 				rawOutput = fmt.Sprintf(lang.Text("# 脚本执行结果\n\n- 语言：%s\n- 状态：%s\n- 耗时：%d ms\n- 标准输出：无\n", "# Script result\n\n- Language: %s\n- Status: %s\n- Duration: %d ms\n- Standard output: None\n"), scriptLanguageLabel(language), status, duration.Milliseconds())
 			}
+			rawOutput = redactPlanSecrets(rawOutput, planSecrets)
+			runErr = redactPlanError(runErr, planSecrets)
 			return rawOutput, runErr
 		}
 	default:
@@ -1568,6 +1583,28 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			continue
 		}
 	}
+	structuredOutput, schemaErr := validateNodeOutputSchema(node, output)
+	if schemaErr != nil {
+		e.markNodeKnowledgeReads(runID, node.ID, executionGeneration, executionAttempt, redactPlanSecrets(output, planSecrets), nil)
+		failNode(schemaErr, false)
+		return
+	}
+	var (
+		planArtifacts        []domain.Artifact
+		outputArtifactID     string
+		structuredArtifactID string
+		extErr               error
+	)
+	if wf.SchedulePlanInputs != nil || currentLease.SchedulePlanID != "" {
+		output, structuredOutput, planArtifacts, outputArtifactID, structuredArtifactID, extErr = e.externalizePlanNodeOutputs(runID, node.ID, executionAttempt, output, structuredOutput, planSecrets)
+		if extErr != nil {
+			failNode(extErr, false)
+			return
+		}
+	} else {
+		output = redactPlanSecrets(output, planSecrets)
+		structuredOutput = redactPlanJSON(structuredOutput, planSecrets)
+	}
 	current, _ = e.repo.RunProgress(runID)
 	artifacts, err := collectArtifactsMode(outputs, current, effectiveNode, output, false, func(warning string) {
 		sink(domain.TelemetryEvent{Category: "artifact", Name: "artifact.optional.skipped", Phase: "finish", Level: "warn", Message: warning})
@@ -1577,6 +1614,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		failNode(fmt.Errorf("artifact contract: %w", err), nodeRejects(node) && !isArtifactHandoffFailure(err))
 		return
 	}
+	artifacts = append(artifacts, planArtifacts...)
 	var route domain.RouteValues
 	if nr := current.Nodes[node.ID]; nr != nil && nr.GateResult != nil {
 		route = nr.GateResult.Route
@@ -1616,6 +1654,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		r.Artifacts = append(r.Artifacts, artifacts...)
 		nr.RouteDecision = decision
 		nr.Output = output
+		nr.OutputArtifact = outputArtifactID
+		nr.StructuredOutput = structuredOutput
+		nr.StructuredArtifact = structuredArtifactID
 		nr.Error = ""
 		markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, artifacts)
 		if manualGateName != "" {
