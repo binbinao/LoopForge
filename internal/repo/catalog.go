@@ -1322,3 +1322,43 @@ func normalizeWorkflowDefinition(workflow domain.WorkflowDefinition) domain.Work
 	}
 	return workflow
 }
+
+// PublishedWorkflow returns the immutable definition of the published
+// revision of a stored workflow (or a built-in generic template). When a
+// published workflow has later unpublished edits, the definition is read from
+// the archived revision snapshot rather than the live draft payload.
+func (r *CatalogRepo) PublishedWorkflow(id string) (domain.WorkflowDefinition, bool) {
+	if wf, ok := r.GenericWorkflowByID(id); ok {
+		if wf.Status != "published" {
+			return domain.WorkflowDefinition{}, false
+		}
+		return wf, true
+	}
+	v, ok := r.storedWorkflow(id)
+	if !ok || v.Status == "archived" {
+		return domain.WorkflowDefinition{}, false
+	}
+	published := workflowPublishedRevision(v)
+	if published == 0 {
+		return domain.WorkflowDefinition{}, false
+	}
+	// Legacy published rows predate the PublishedRevision marker. For newer
+	// rows, later draft edits remain unpublished and must not leak into a plan.
+	if published == v.Revision && v.Status == "published" {
+		return v, true
+	}
+	for _, revision := range r.Revisions("workflow", id) {
+		if revision.Revision != published {
+			continue
+		}
+		var wf domain.WorkflowDefinition
+		if err := json.Unmarshal(revision.Payload, &wf); err != nil || wf.ID != v.ID {
+			continue
+		}
+		wf.Status = "published"
+		wf.PublishedRevision = published
+		wf.Revision = published
+		return normalizeWorkflowDefinition(wf), true
+	}
+	return domain.WorkflowDefinition{}, false
+}
