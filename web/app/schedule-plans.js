@@ -359,9 +359,13 @@ function spValidatePlanPayload(payload,opts={}){
   if(!String(p.workflowId||'').trim())errors.push('必须选择已发布的 LOOP');
   const cron=String(p.cron||'').trim();
   const interval=Number(p.intervalSec)||0;
+  if(cron&&interval!==0)errors.push('Cron 表达式和触发间隔只能设置一个');
+  else if(!cron&&interval===0)errors.push('必须设置 Cron 表达式或触发间隔');
+  else if(interval!==0){
     if(interval<SP_MIN_INTERVAL_SEC)errors.push(`触发间隔至少 ${SP_MIN_INTERVAL_SEC} 秒`);
     else if(interval>SP_MAX_INTERVAL_SEC)errors.push(`触发间隔不能超过 ${SP_MAX_INTERVAL_SEC} 秒`);
   }
+  if(cron){const cronError=spValidateCronExpr(cron);if(cronError)errors.push(cronError)}
   if(p.timezone&&String(p.timezone).trim()&&String(p.timezone).trim()!==SP_TIMEZONE)errors.push(`计划时区仅支持 ${SP_TIMEZONE}`);
   const params=Array.isArray(p.parameters)?p.parameters:[];
   if(params.length>50)errors.push('计划参数数量最多 50 个');
@@ -425,6 +429,14 @@ function spValidatePlanFields(fields,existing){
       if(rawRef&&!refValid)unique.push(`参数 ${where} 的秘密引用格式无效`);
     }
   });
+  const rawMax=String(fields?.maxConcurrent??'').trim();
+  if(rawMax&&!/^\d+$/.test(rawMax))unique.push('最大并发数必须为整数');
+  const rawTimeout=String(fields?.timeoutMinutes??'').trim();
+  if(rawTimeout&&!/^\d+$/.test(rawTimeout))unique.push('计划超时必须为整数');
+  if(fields?.triggerType==='interval'){
+    const rawInterval=String(fields?.intervalSec??'').trim();
+    if(rawInterval&&!/^\d+$/.test(rawInterval))unique.push('触发间隔必须为整数秒');
+  }
   return [...new Set(unique)];
 }
 function spCollectManualParameters(plan,values={},input=''){
