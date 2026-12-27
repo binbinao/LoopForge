@@ -11,14 +11,22 @@ const (
 	SchedulePlanTriggerOriginTimer  = "timer"
 	SchedulePlanTriggerOriginManual = "manual_run"
 
-	SchedulePlanRunStatusPending   = "pending"
-	SchedulePlanRunStatusRunning   = "running"
-	SchedulePlanRunStatusSucceeded = "succeeded"
-	SchedulePlanRunStatusFailed    = "failed"
-	SchedulePlanRunStatusCancelled = "cancelled"
-	SchedulePlanRunStatusSkipped   = "skipped"
+	SchedulePlanRunStatusPending = "pending"
+	SchedulePlanRunStatusRunning = "running"
+	SchedulePlanRunStatusQueued  = "queued"
+	// SchedulePlanRunStatusCancelling is the durable intent state for a
+	// displaced or explicitly cancelled trigger whose linked run has not yet
+	// been confirmed cancelled. It is intentionally non-terminal so recovery
+	// can retry cancellation without rewriting a terminal ledger row.
+	SchedulePlanRunStatusCancelling = "cancelling"
+	SchedulePlanRunStatusSucceeded  = "succeeded"
+	SchedulePlanRunStatusFailed     = "failed"
+	SchedulePlanRunStatusCancelled  = "cancelled"
+	SchedulePlanRunStatusSkipped    = "skipped"
 
-	SchedulePlanRunSkipMissedGrace = "missed_grace"
+	SchedulePlanRunSkipMissedGrace    = "missed_grace"
+	SchedulePlanRunSkipMaxConcurrent  = "max_concurrent"
+	SchedulePlanRunQueueMaxConcurrent = "max_concurrent"
 
 	MaxSchedulePlanRunIdempotencyKeyLength = 200
 )
@@ -44,6 +52,9 @@ type SchedulePlanRun struct {
 	RunID             string            `json:"runId,omitempty"`
 	Status            string            `json:"status"`
 	SkipReason        string            `json:"skipReason,omitempty"`
+	QueueReason       string            `json:"queueReason,omitempty"`
+	QueuedAt          *time.Time        `json:"queuedAt,omitempty"`
+	QueueSeq          int64             `json:"queueSeq,omitempty"`
 	Error             string            `json:"error,omitempty"`
 	RequestedByUserID int64             `json:"requestedByUserId,omitempty"`
 	RunAsUserID       int64             `json:"runAsUserId,omitempty"`
