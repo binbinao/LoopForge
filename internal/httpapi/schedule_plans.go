@@ -627,6 +627,10 @@ func (h *schedulePlansHandlers) createSchedulePlan(c *gin.Context, payload *sche
 		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusBadRequest, "invalid_plan", err.Error()))
 		return
 	}
+	if err := validateAssistantTaskWorkflowConfig(h.repo, plan.ProjectID, plan.WorkflowSnapshot.Nodes, plan.RunAsUserID); err != nil {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusBadRequest, "invalid_plan", err.Error()))
+		return
+	}
 	saved, err := h.repo.PutSchedulePlan(plan, 0)
 	if err != nil {
 		writeSchedulePlanAPIError(c, schedulePlanRepoError(err))
@@ -794,6 +798,10 @@ func (h *schedulePlansHandlers) updateSchedulePlan(c *gin.Context, id string, pa
 	merged.UpdatedAt = existing.UpdatedAt
 	merged.Revision = existing.Revision
 	if err := domain.NormalizeAndValidateSchedulePlan(&merged); err != nil {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusBadRequest, "invalid_plan", err.Error()))
+		return
+	}
+	if err := validateAssistantTaskWorkflowConfig(h.repo, merged.ProjectID, merged.WorkflowSnapshot.Nodes, merged.RunAsUserID); err != nil {
 		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusBadRequest, "invalid_plan", err.Error()))
 		return
 	}

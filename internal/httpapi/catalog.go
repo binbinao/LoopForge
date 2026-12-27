@@ -1351,6 +1351,10 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 			if !h.validateWorkflowProjectCredentials(c, v) || !h.validateWorkflowRunnerBindings(c, v) {
 				return
 			}
+			if err := validateAssistantTaskWorkflowConfig(h.repo, v.ProjectID, v.Nodes, 0); err != nil {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
 			if _, generic := h.repo.GenericTemplateByWorkflow(v.ID); generic {
 				if !h.isPlatformAdmin(c.Request) {
 					c.JSON(http.StatusConflict, map[string]string{"error": "通用模板为只读，请先复制到本项目再修改"})

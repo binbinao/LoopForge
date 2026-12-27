@@ -319,6 +319,18 @@ func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domai
 		Executor:        cliEngine,
 		ExecutionTarget: target,
 		Messages:        pending.Messages,
+		MCPServerIDs:    append([]string(nil), policy.MCPServerIDs...),
+		contextText:     policy.ContextText,
+	}
+	if policy.WorkspaceMode == domain.AssistantModeWorkspace {
+		req.workspaceMode = true
+	}
+	if len(policy.SkillIDs) > 0 {
+		for _, id := range policy.SkillIDs {
+			if skill, ok := h.repo.Skill(id); ok {
+				req.skills = append(req.skills, skill)
+			}
+		}
 	}
 	g := domain.AssistantGeneration{StartedAt: now, ActorID: user.ID, ActorName: user.LoginName, ID: newAssistantSessionID(), SessionID: sessionID, UserID: user.ID, ProjectID: task.ProjectID, Status: "running", Events: []domain.AssistantGenerationEvent{}, MessageCount: len(req.Messages)}
 	if err := h.repo.BeginAssistantGeneration(g, pending); err != nil {
@@ -377,8 +389,9 @@ func (h *assistantHandlers) readScheduledTurn(user domain.User, task *assistantT
 		return fail(firstNonEmpty(strings.TrimSpace(msg), "未返回结果"))
 	}
 	var content struct {
-		Message string           `json:"message"`
-		Drafts  []assistantDraft `json:"drafts"`
+		Message          string           `json:"message"`
+		Drafts           []assistantDraft `json:"drafts"`
+		StructuredOutput json.RawMessage  `json:"structured_output"`
 	}
 	_ = json.Unmarshal([]byte(reply.Content), &content)
 	raw := strings.TrimSpace(content.Message)
@@ -399,7 +412,7 @@ func (h *assistantHandlers) readScheduledTurn(user domain.User, task *assistantT
 	}
 	task.NotificationResult = domain.NotificationText(raw, 18000)
 	task.LastMessage = truncateRunes(message, 400)
-	if message == "" && len(content.Drafts) == 0 {
+	if message == "" && len(content.Drafts) == 0 && len(strings.TrimSpace(string(content.StructuredOutput))) == 0 {
 		return fail("未返回结果")
 	}
 	// Nobody confirms an unattended run: a write left as a card failed.

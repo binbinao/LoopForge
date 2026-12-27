@@ -35,6 +35,13 @@ type scheduledSessionPolicy struct {
 	// before the prompt finishes.
 	Opened      func(sessionID string)
 	ReportUsage func(string, *domain.TokenUsage)
+	// Optional assistant_task node bindings. Scheduled jobs leave these empty.
+	MCPServerIDs  []string
+	SkillIDs      []string
+	ToolIDs       []string
+	WorkspaceMode string
+	RepositoryID  string
+	ContextText   string
 }
 
 type scheduledSessionPolicyKey struct{}

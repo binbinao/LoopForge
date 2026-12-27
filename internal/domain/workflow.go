@@ -53,7 +53,7 @@ type WorkflowNode struct {
 	PlanItemID   string   `json:"planItemId,omitempty"`
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
-	Type         string   `json:"type"` // agent, script, approval, sop
+	Type         string   `json:"type"` // agent, script, approval, sop, assistant_task
 	// MetricStage explicitly assigns this node's execution time to a Loop phase.
 	// Empty means a legacy workflow without a classification; "none" opts out.
 	MetricStage string `json:"metricStage,omitempty"` // clarification, development, testing, none
@@ -70,19 +70,34 @@ type WorkflowNode struct {
 	Script                string `json:"script,omitempty"`
 	// CredentialEnv requests platform-managed credentials as environment
 	// variables for script and verification commands.
-	CredentialEnv   map[string]string  `json:"credentialEnv,omitempty"`
-	ExecutionScope  string             `json:"executionScope,omitempty"` // run, repositories; empty = run
-	Command         string             `json:"command,omitempty"`        // legacy command-node payload
-	ArtifactOutputs []ArtifactContract `json:"artifactOutputs,omitempty"`
-	JoinRule        string             `json:"joinRule,omitempty"`
-	DefaultTarget   string             `json:"defaultTarget,omitempty"`
-	RejectTo        string             `json:"rejectTo,omitempty"`
-	OnFailure       string             `json:"onFailure,omitempty"`     // fail, reject
-	RetryStrategy   string             `json:"retryStrategy,omitempty"` // targeted_fix, full_redo
-	CarryOver       []string           `json:"carryOver,omitempty"`
-	MaxAttempts     int                `json:"maxAttempts"`
-	MaxReworks      int                `json:"maxReworks"`
-	Notifications   []NodeNotification `json:"notifications,omitempty"`
+	CredentialEnv  map[string]string `json:"credentialEnv,omitempty"`
+	ExecutionScope string            `json:"executionScope,omitempty"` // run, repositories; empty = run
+	Command        string            `json:"command,omitempty"`        // legacy command-node payload
+	// AssistantTask fields configure an assistant_task node. It reuses the
+	// scheduled AI task execution adapter rather than a separate agent loop.
+	Prompt            string               `json:"prompt,omitempty"`
+	Model             string               `json:"model,omitempty"`
+	WorkspaceMode     string               `json:"workspaceMode,omitempty"`
+	RepositoryID      string               `json:"repositoryId,omitempty"`
+	References        []AssistantReference `json:"references,omitempty"`
+	MCPServerIDs      []string             `json:"mcpServerIds,omitempty"`
+	SkillIDs          []string             `json:"skillIds,omitempty"`
+	ToolIDs           []string             `json:"toolIds,omitempty"`
+	SharedTaskID      string               `json:"sharedTaskId,omitempty"`
+	SharedTaskVersion int                  `json:"sharedTaskVersion,omitempty"`
+	Parameters        map[string]string    `json:"parameters,omitempty"`
+	OutputSchema      json.RawMessage      `json:"outputSchema,omitempty"`
+	TimeoutMinutes    int                  `json:"timeoutMinutes,omitempty"`
+	ArtifactOutputs   []ArtifactContract   `json:"artifactOutputs,omitempty"`
+	JoinRule          string               `json:"joinRule,omitempty"`
+	DefaultTarget     string               `json:"defaultTarget,omitempty"`
+	RejectTo          string               `json:"rejectTo,omitempty"`
+	OnFailure         string               `json:"onFailure,omitempty"`     // fail, reject
+	RetryStrategy     string               `json:"retryStrategy,omitempty"` // targeted_fix, full_redo
+	CarryOver         []string             `json:"carryOver,omitempty"`
+	MaxAttempts       int                  `json:"maxAttempts"`
+	MaxReworks        int                  `json:"maxReworks"`
+	Notifications     []NodeNotification   `json:"notifications,omitempty"`
 	// NotificationMentions are who this node's failure and waiting reminders
 	// @ through a WeCom group webhook; nil keeps the LOOP notification's members.
 	NotificationMentions *BotMentions `json:"notificationMentions,omitempty"`
@@ -99,7 +114,7 @@ func ValidateWorkflowRunnerBindings(wf WorkflowDefinition) error {
 			return fmt.Errorf("请在项目 LOOP 中绑定执行机器")
 		}
 		switch node.Type {
-		case "agent", "script", "command", "sop":
+		case "agent", "script", "command", "sop", "assistant_task":
 		default:
 			return fmt.Errorf("步骤「%s」不能绑定执行机器", node.Name)
 		}
