@@ -419,6 +419,8 @@ type runRow struct {
 	SchedulePlanID     string     `gorm:"column:schedule_plan_id;size:64;index:idx_runs_schedule_plan"`
 	SchedulePlanRunID  string     `gorm:"column:schedule_plan_run_id;size:64;index:idx_runs_schedule_plan_run"`
 	SchedulePlanRev    int        `gorm:"column:schedule_plan_revision"`
+	PlanTimeoutMinutes int        `gorm:"column:plan_timeout_minutes"`
+	PlanDeadline       *time.Time `gorm:"column:plan_deadline"`
 	TriggerOrigin      string     `gorm:"column:trigger_origin;size:32"`
 	ScheduledFor       *time.Time `gorm:"column:scheduled_for"`
 	RootCauseNodeID    string     `gorm:"column:root_cause_node_id;size:128"`

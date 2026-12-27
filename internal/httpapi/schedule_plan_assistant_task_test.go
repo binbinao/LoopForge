@@ -46,9 +46,15 @@ func newAssistantPlanFixture(t *testing.T, nodes []domain.WorkflowNode, generate
 	eng := engine.New(st, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
 	eng.ConfigureExecution("asp-instance", "asp-host", time.Minute, true)
 	clock := &testPlanClock{now: time.Now().UTC()}
-	launcher := &testPlanLauncher{start: func(ctx context.Context, launch domain.SchedulePlanLaunch) (domain.Run, error) {
-		return eng.StartSchedulePlanRun(ctx, launch)
-	}, cancel: func(runID string) error { return eng.CancelSchedulePlanRun(runID) }}
+	launcher := &testPlanLauncher{
+		start: func(ctx context.Context, launch domain.SchedulePlanLaunch) (domain.Run, error) {
+			return eng.StartSchedulePlanRun(ctx, launch)
+		},
+		cancel:       func(runID string) error { return eng.CancelSchedulePlanRun(runID) },
+		setClock:     func(fn func() time.Time) { eng.SetClock(fn) },
+		resume:       eng.ResumeInterruptedRuns,
+		failDeadline: eng.FailSchedulePlanRunDeadline,
+	}
 	svc := schedule.NewPlanService(st, launcher, schedule.PlanServiceOptions{
 		InstanceID: "asp-scheduler", LeaseTTL: 30 * time.Second, TickInterval: time.Hour,
 		CatchUpGrace: 5 * time.Minute, Now: clock.Now,

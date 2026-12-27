@@ -396,14 +396,23 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	if !ok {
 		return fmt.Errorf("run not found")
 	}
-	if node := r.Nodes[req.NodeID]; node != nil && node.Decision != nil && node.Decision.Action == "reject" {
-		record := node.Decision
-		if req.IdempotencyKey != "" && record.IdempotencyKey == req.IdempotencyKey {
-			return nil
+	if node := r.Nodes[req.NodeID]; node != nil {
+		if req.IdempotencyKey != "" {
+			for i := range node.DecisionHistory {
+				record := node.DecisionHistory[i]
+				if record.Action == "reject" && record.IdempotencyKey == req.IdempotencyKey {
+					return nil
+				}
+			}
 		}
-		if req.IdempotencyKey == "" && record.IdempotencyKey == "" && record.GateAttempt == node.Attempt && node.Status == "pending" {
-			if target := r.Nodes[record.TargetID]; target != nil && target.ReworkCount == record.ReworkCount {
+		if record := node.Decision; record != nil && record.Action == "reject" {
+			if req.IdempotencyKey != "" && record.IdempotencyKey == req.IdempotencyKey {
 				return nil
+			}
+			if req.IdempotencyKey == "" && record.IdempotencyKey == "" && record.GateAttempt == node.Attempt && node.Status == "pending" {
+				if target := r.Nodes[record.TargetID]; target != nil && target.ReworkCount == record.ReworkCount {
+					return nil
+				}
 			}
 		}
 	}

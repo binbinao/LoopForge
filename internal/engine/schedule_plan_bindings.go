@@ -158,21 +158,23 @@ func (e *Engine) bindSchedulePlanNode(wf domain.WorkflowDefinition, run domain.R
 		}
 		return node, nil, "", err
 	}
-	if wf.SchedulePlanInputs == nil {
+	if wf.SchedulePlanInputs == nil && strings.TrimSpace(run.SchedulePlanID) == "" {
 		return node, nil, "", nil
 	}
 	promptValues := make(map[string]string, len(values))
 	for key, value := range values {
 		promptValues[key] = value
 	}
-	for _, p := range wf.SchedulePlanInputs.Definitions {
-		if p.Secret || strings.TrimSpace(p.SecretRef) != "" {
-			ref := strings.TrimSpace(p.SecretRef)
-			if stored := strings.TrimSpace(wf.SchedulePlanInputs.Parameters[p.Name]); stored != "" {
-				ref = stored
-			}
-			if normalized, ok := domain.NormalizeSchedulePlanSecretRef(ref); ok {
-				promptValues[p.Name] = normalized
+	if wf.SchedulePlanInputs != nil {
+		for _, p := range wf.SchedulePlanInputs.Definitions {
+			if p.Secret || strings.TrimSpace(p.SecretRef) != "" {
+				ref := strings.TrimSpace(p.SecretRef)
+				if stored := strings.TrimSpace(wf.SchedulePlanInputs.Parameters[p.Name]); stored != "" {
+					ref = stored
+				}
+				if normalized, ok := domain.NormalizeSchedulePlanSecretRef(ref); ok {
+					promptValues[p.Name] = normalized
+				}
 			}
 		}
 	}

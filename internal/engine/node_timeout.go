@@ -205,8 +205,29 @@ func (e *Engine) promoteDueRetries(runID string, generation int, wf domain.Workf
 		// in retry backoff; ParkRunForApproval compares the revision it read.
 		return false, time.Time{}
 	}
-	changed := false
+	var due time.Time
 	var next time.Time
+	now := e.clockNow()
+	for _, node := range wf.Nodes {
+		nr := current.Nodes[node.ID]
+		if nr == nil || nr.Status != "retrying" {
+			continue
+		}
+		if nr.RetryBackoffUntil.IsZero() || !now.Before(nr.RetryBackoffUntil) {
+			due = now
+			break
+		}
+		if next.IsZero() || nr.RetryBackoffUntil.Before(next) {
+			next = nr.RetryBackoffUntil
+		}
+	}
+	if due.IsZero() {
+		// Reading and rewriting the run here bumps its revision even when no
+		// retry is due, which would make the following ParkRunForApproval lose
+		// its optimistic revision guard forever.
+		return false, next
+	}
+	changed := false
 	_ = e.updateRunAt(runID, false, func(r *domain.Run) {
 		if r.Generation != generation || !e.ownsRun(*r) || domain.TerminalRunStatus(r.Status) {
 			return
