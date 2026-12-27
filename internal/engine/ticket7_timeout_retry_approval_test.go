@@ -85,6 +85,7 @@ func TestTicket7RetryBackoffPersistsAndExhausts(t *testing.T) {
 		t.Fatalf("backoff until = %s, want %s", nr.RetryBackoffUntil, clock.Now().Add(3*time.Second))
 	}
 	clock.Advance(4 * time.Second)
+	e.ResumeInterruptedRuns()
 	failed := waitTicket7(t, s, r.ID, func(run domain.Run) bool { return domain.TerminalRunStatus(run.Status) })
 	if failed.Status != "failed" || failed.Nodes["work"].Status != "failed" || failed.Nodes["work"].Attempt != 2 {
 		t.Fatalf("exhausted run = status %s node %+v", failed.Status, failed.Nodes["work"])

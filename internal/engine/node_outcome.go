@@ -44,6 +44,9 @@ func shouldCommitNodeOutcome(r domain.Run, nr *domain.NodeRun, generation, attem
 	if r.Generation != generation || nr == nil {
 		return false
 	}
+	if r.CancelRequested {
+		return false
+	}
 	if nr.Status != "running" && nr.Status != "pending_input" {
 		return false
 	}

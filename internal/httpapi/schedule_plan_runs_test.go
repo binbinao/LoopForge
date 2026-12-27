@@ -43,12 +43,44 @@ func (c *testPlanClock) Advance(d time.Duration) {
 }
 
 type testPlanLauncher struct {
-	mu       sync.Mutex
-	start    func(context.Context, domain.SchedulePlanLaunch) (domain.Run, error)
-	cancel   func(string) error
-	calls    int32
-	cancels  []string
-	launches []domain.SchedulePlanLaunch
+	mu           sync.Mutex
+	start        func(context.Context, domain.SchedulePlanLaunch) (domain.Run, error)
+	cancel       func(string) error
+	setClock     func(func() time.Time)
+	resume       func() []string
+	failDeadline func(string) (bool, error)
+	calls        int32
+	cancels      []string
+	launches     []domain.SchedulePlanLaunch
+}
+
+func (l *testPlanLauncher) SetClock(fn func() time.Time) {
+	l.mu.Lock()
+	setter := l.setClock
+	l.mu.Unlock()
+	if setter != nil {
+		setter(fn)
+	}
+}
+
+func (l *testPlanLauncher) ResumeInterruptedRuns() []string {
+	l.mu.Lock()
+	resume := l.resume
+	l.mu.Unlock()
+	if resume == nil {
+		return nil
+	}
+	return resume()
+}
+
+func (l *testPlanLauncher) FailSchedulePlanRunDeadline(runID string) (bool, error) {
+	l.mu.Lock()
+	failDeadline := l.failDeadline
+	l.mu.Unlock()
+	if failDeadline == nil {
+		return false, nil
+	}
+	return failDeadline(runID)
 }
 
 func (l *testPlanLauncher) StartSchedulePlanRun(ctx context.Context, launch domain.SchedulePlanLaunch) (domain.Run, error) {

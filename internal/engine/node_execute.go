@@ -581,6 +581,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		nr.SkipReason = ""
 		nr.RetryBackoffUntil = time.Time{}
 		nr.TimeoutSeconds = int(nodeExecutionTimeout(node) / time.Second)
+		nr.RetryBackoffSeconds = node.RetryBackoffSeconds
 		e.event(r, node.ID, "node.started", node.Name+lang.Text(" 开始执行", " started"))
 	})
 	if !stored || !started {

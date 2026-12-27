@@ -442,11 +442,21 @@ func (p *PlanService) cancelRun(runID string) error {
 }
 
 func planRunFailureMessage(run domain.Run) string {
+	message := ""
 	for i := len(run.Events) - 1; i >= 0; i-- {
 		ev := run.Events[i]
 		if strings.Contains(strings.ToLower(ev.Type), "fail") && strings.TrimSpace(ev.Message) != "" {
-			return strings.TrimSpace(ev.Message)
+			message = strings.TrimSpace(ev.Message)
+			break
 		}
+	}
+	if message == "" || message == "流水线执行失败" || strings.EqualFold(message, "pipeline failed") {
+		if nr := run.Nodes[run.RootCauseNodeID]; nr != nil && strings.TrimSpace(nr.Error) != "" {
+			return strings.TrimSpace(nr.Error)
+		}
+	}
+	if message != "" {
+		return message
 	}
 	for i := len(run.Events) - 1; i >= 0; i-- {
 		if strings.TrimSpace(run.Events[i].Message) != "" {
