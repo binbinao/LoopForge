@@ -824,6 +824,10 @@ func notificationStatus(trigger, scope string, languages ...locale.Language) str
 	}
 }
 func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding domain.NotificationBinding, context domain.NotificationContext, item domain.NotificationDelivery, reminderAt time.Time) error {
+	return r.enqueueNotificationWithRenderer(tx, key, binding, context, item, reminderAt, domain.RenderNotification)
+}
+
+func (r *NotificationsRepo) enqueueNotificationWithRenderer(tx *gorm.DB, key string, binding domain.NotificationBinding, context domain.NotificationContext, item domain.NotificationDelivery, reminderAt time.Time, render func(domain.NotificationBinding, domain.NotificationContext) (string, string, error)) error {
 	var row notificationBotRow
 	if err := tx.Where("id = ?", binding.BotID).First(&row).Error; err == gorm.ErrRecordNotFound {
 		return nil
@@ -841,7 +845,7 @@ func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding
 	item.TargetID = bot.Target.ID
 	item.TargetName = bot.Target.Name
 	item.TargetType = bot.Target.Type
-	content, source, renderErr := domain.RenderNotification(binding, context)
+	content, source, renderErr := render(binding, context)
 	item.WaitingPolicy = binding.WaitingPolicy
 	if item.WaitingPolicy == "" {
 		item.WaitingPolicy = "actionable"

@@ -64,6 +64,7 @@ type SchedulePlan struct {
 	TimeoutMinutes    int                     `json:"timeoutMinutes"`
 	OwnerUserID       int64                   `json:"ownerUserId,omitempty"`
 	RunAsUserID       int64                   `json:"runAsUserId,omitempty"`
+	Notifications     []NotificationBinding   `json:"notifications,omitempty"`
 	EnabledAt         time.Time               `json:"enabledAt,omitempty"`
 	NextRunAt         *time.Time              `json:"nextRunAt,omitempty"`
 	ArchivedAt        *time.Time              `json:"archivedAt,omitempty"`

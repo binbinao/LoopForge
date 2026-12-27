@@ -67,7 +67,7 @@ func writeSchedulePlanRunError(c *gin.Context, err error) {
 }
 
 func (h *schedulePlansHandlers) syncSchedulePlanRunForRead(ledger domain.SchedulePlanRun) domain.SchedulePlanRun {
-	if ledger.Terminal() || ledger.RunID == "" {
+	if ledger.RunID == "" {
 		return ledger
 	}
 	if h.planRuns != nil {
@@ -80,33 +80,41 @@ func (h *schedulePlansHandlers) syncSchedulePlanRunForRead(ledger domain.Schedul
 	if !ok {
 		return ledger
 	}
+	updated := ledger
 	rootCause, blocked := domain.RunFailureSummary(run.WorkflowSnapshot, run)
 	if !domain.TerminalRunStatus(run.Status) {
 		status := domain.SchedulePlanRunStatusForRun(run)
-		if status == ledger.Status && rootCause == ledger.RootCauseNodeID && slices.Equal(blocked, ledger.BlockedNodeIDs) {
-			return ledger
-		}
-		updated, err := h.repo.SyncSchedulePlanRunFromRun(ledger.ID, status, "", rootCause, blocked, run.UpdatedAt, run.UpdatedAt)
-		if err != nil {
-			return ledger
-		}
-		return updated
-	}
-	message := ""
-	if run.Status == "failed" {
-		for i := len(run.Events) - 1; i >= 0; i-- {
-			if strings.TrimSpace(run.Events[i].Message) != "" {
-				message = run.Events[i].Message
-				break
+		if status != ledger.Status || rootCause != ledger.RootCauseNodeID || !slices.Equal(blocked, ledger.BlockedNodeIDs) {
+			if synced, err := h.repo.SyncSchedulePlanRunFromRun(ledger.ID, status, "", rootCause, blocked, run.UpdatedAt, run.UpdatedAt); err == nil {
+				updated = synced
 			}
 		}
-		if message == "" {
-			message = "run failed"
+	} else {
+		message := ""
+		if run.Status == "failed" {
+			for i := len(run.Events) - 1; i >= 0; i-- {
+				if strings.TrimSpace(run.Events[i].Message) != "" {
+					message = run.Events[i].Message
+					break
+				}
+			}
+			if message == "" {
+				message = "run failed"
+			}
+		}
+		if synced, err := h.repo.SyncSchedulePlanRunFromRun(ledger.ID, run.Status, message, rootCause, blocked, run.UpdatedAt, run.UpdatedAt); err == nil {
+			updated = synced
 		}
 	}
-	updated, err := h.repo.SyncSchedulePlanRunFromRun(ledger.ID, run.Status, message, rootCause, blocked, run.UpdatedAt, run.UpdatedAt)
-	if err != nil {
-		return ledger
+	if run.ID != "" {
+		usage, nodeUsage := domain.SchedulePlanRunUsageFromRun(run)
+		traceID := updated.TraceID
+		if traceID == "" {
+			traceID = run.ExecutionContext.TraceID
+		}
+		if recorded, _, err := h.repo.RecordSchedulePlanRunUsage(updated.ID, usage, nodeUsage, traceID); err == nil {
+			updated = recorded
+		}
 	}
 	return updated
 }

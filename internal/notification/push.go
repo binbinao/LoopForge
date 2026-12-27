@@ -199,7 +199,7 @@ func (s *Service) processPush(ctx context.Context, item *domain.NotificationDeli
 	// Waiting and failed nodes get an action card when the Bot receives
 	// messages (the click comes back on its connection).
 	if bot.InteractionEnabled && item.NodeID != "" && (item.EventType == "waiting" || item.EventType == "failed") {
-		msg.Card = s.Interactions.PushCardFor(*item, content, s.runURL(item.RunID))
+		msg.Card = s.Interactions.PushCardFor(*item, content, s.notificationURL(*item))
 	}
 	res := s.Interactions.Push(ctx, bot, msg)
 	retryAt := now.Add(notificationBackoff(item.Attempts))
