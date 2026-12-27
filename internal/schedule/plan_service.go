@@ -32,6 +32,20 @@ type planRunCanceller interface {
 	CancelSchedulePlanRun(runID string) error
 }
 
+// planRunDeadlineStopper lets the run engine fail a run that exceeded the plan
+// maximum duration with an explicit timeout root cause. Fake launchers used by
+// tests may omit it; the service then falls back to the normal cancel seam.
+type planRunDeadlineStopper interface {
+	FailSchedulePlanRunDeadline(runID string) (bool, error)
+}
+
+// planRunResumer lets a scheduler tick wake runs parked on retry backoff once
+// their persisted deadline is due, even without waiting for the engine's own
+// recovery poll.
+type planRunResumer interface {
+	ResumeInterruptedRuns() []string
+}
+
 type PlanServiceOptions struct {
 	InstanceID   string
 	LeaseTTL     time.Duration
@@ -91,6 +105,8 @@ func NewPlanService(st *repo.Store, launcher PlanRunLauncher, opts PlanServiceOp
 	now := opts.Now
 	if now == nil {
 		now = time.Now
+	} else if setter, ok := launcher.(interface{ SetClock(func() time.Time) }); ok {
+		setter.SetClock(now)
 	}
 	return &PlanService{
 		repo: st, launcher: launcher, instanceID: instanceID,
@@ -157,6 +173,9 @@ func (p *PlanService) Tick(ctx context.Context) (PlanTickResult, error) {
 	}
 	var result PlanTickResult
 	p.syncRunningLedgers()
+	if resumer, ok := p.launcher.(planRunResumer); ok {
+		resumer.ResumeInterruptedRuns()
+	}
 	if err := p.recoverCancellingLedgers(); err != nil {
 		return result, err
 	}
@@ -437,6 +456,26 @@ func planRunFailureMessage(run domain.Run) string {
 	return "run failed"
 }
 
+func (p *PlanService) enforcePlanDeadline(run domain.Run) domain.Run {
+	if run.PlanDeadline.IsZero() || domain.TerminalRunStatus(run.Status) || p.now().UTC().Before(run.PlanDeadline) {
+		return run
+	}
+	if stopper, ok := p.launcher.(planRunDeadlineStopper); ok {
+		if handled, err := stopper.FailSchedulePlanRunDeadline(run.ID); err == nil && handled {
+			if updated, ok := p.repo.RunState(run.ID); ok {
+				return updated
+			}
+			return run
+		}
+	}
+	if err := p.cancelRun(run.ID); err == nil {
+		if updated, ok := p.repo.RunState(run.ID); ok {
+			return updated
+		}
+	}
+	return run
+}
+
 func (p *PlanService) syncRun(ledger domain.SchedulePlanRun, run domain.Run) domain.SchedulePlanRun {
 	if ledger.Terminal() {
 		return ledger
@@ -445,15 +484,17 @@ func (p *PlanService) syncRun(ledger domain.SchedulePlanRun, run domain.Run) dom
 		return ledger
 	}
 	if !domain.TerminalRunStatus(run.Status) {
+		run = p.enforcePlanDeadline(run)
 		if current, ok := p.repo.RunState(ledger.RunID); ok {
 			run = current
 		}
 		if !domain.TerminalRunStatus(run.Status) {
 			rootCause, blocked := domain.RunFailureSummary(run.WorkflowSnapshot, run)
-			if rootCause == ledger.RootCauseNodeID && slices.Equal(blocked, ledger.BlockedNodeIDs) {
+			status := domain.SchedulePlanRunStatusForRun(run)
+			if status == ledger.Status && rootCause == ledger.RootCauseNodeID && slices.Equal(blocked, ledger.BlockedNodeIDs) {
 				return ledger
 			}
-			updated, err := p.repo.SyncSchedulePlanRunFromRun(ledger.ID, "", "", rootCause, blocked, time.Time{}, p.now().UTC())
+			updated, err := p.repo.SyncSchedulePlanRunFromRun(ledger.ID, status, "", rootCause, blocked, time.Time{}, p.now().UTC())
 			if err != nil {
 				return ledger
 			}

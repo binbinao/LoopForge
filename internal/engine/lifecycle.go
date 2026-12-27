@@ -141,15 +141,17 @@ func (e *Engine) forceTerminate(runID, status, msg string) {
 				continue
 			}
 			switch nr.Status {
-			case "running", "pending_input", "waiting_approval":
+			case "running", "pending_input", "waiting_approval", "retrying":
 				if status == "cancelled" {
 					nr.Status = "cancelled"
 					nr.Error = ""
 					nr.Activity = "已由用户取消"
+					nr.RetryBackoffUntil = time.Time{}
 				} else {
 					nr.Status = "failed"
 					nr.Error = msg
 					nr.RecoveryState = domain.RunRecoveryNone
+					nr.RetryBackoffUntil = time.Time{}
 				}
 				nr.FinishedAt = now
 			}

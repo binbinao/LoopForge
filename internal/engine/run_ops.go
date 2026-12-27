@@ -67,6 +67,14 @@ func (e *Engine) Cancel(runID string) error {
 	if !isLiveStatus(r.Status) {
 		if domain.TerminalRunStatus(r.Status) && r.HasActiveNode() {
 			e.forceTerminate(runID, "cancelled", lang.Text("流水线已取消", "Pipeline cancelled"))
+			full, _ := e.repo.RunState(runID)
+			for _, childID := range childRunIDs(full) {
+				if child, ok := e.repo.RunState(childID); ok && isLiveStatus(child.Status) {
+					_ = e.Cancel(childID)
+				}
+			}
+			_ = e.cancelRunnerTasksForRun(runID)
+			e.publish(runID)
 			return nil
 		}
 		return fmt.Errorf("run is not active")
@@ -152,6 +160,13 @@ func (e *Engine) Pause(runID string) error {
 }
 
 func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExpectation) error {
+	return e.ApproveDecision(runID, domain.HumanDecision{NodeID: nodeID, Context: humanContext}, expected...)
+}
+
+// ApproveDecision records a human approval together with its actor and time.
+// Repeating the same decision against an already approved node is idempotent;
+// a different decision after the gate has been resolved is rejected.
+func (e *Engine) ApproveDecision(runID string, req domain.HumanDecision, expected ...NodeExpectation) error {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	r, ok := e.repo.RunState(runID)
@@ -159,6 +174,15 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 		return fmt.Errorf("run not found")
 	}
 	lang := locale.Language(r.ExecutionContext.Language)
+	if node := r.Nodes[req.NodeID]; node != nil && node.Decision != nil && node.Decision.Action == "approve" {
+		record := node.Decision
+		if req.IdempotencyKey != "" && record.IdempotencyKey != "" && req.IdempotencyKey != record.IdempotencyKey {
+			return fmt.Errorf("node was already approved with a different decision")
+		}
+		if node.Status == "succeeded" && (req.IdempotencyKey == "" || record.IdempotencyKey == "" || req.IdempotencyKey == record.IdempotencyKey) {
+			return nil
+		}
+	}
 	if e.executes() && e.workspaceBlocked(r) {
 		return fmt.Errorf(lang.Text("run %s 的工作区绑定在 %s:%s，请在绑定实例上审批（或清理该 run 的 workspace 绑定后重试）", "Run %s has its workspace bound to %s:%s. Approve it on that instance, or clear its workspace binding and retry."), runID, r.WorkspaceHost, r.WorkspaceRoot)
 	}
@@ -175,7 +199,7 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 	if err := forbidClosedGongfengIssue(e.repo, r); err != nil {
 		return err
 	}
-	n := r.Nodes[nodeID]
+	n := r.Nodes[req.NodeID]
 	if n == nil || n.Status != "waiting_approval" || (!r.AcceptsApproval() && !stalePauseAtGate(r, n)) {
 		return fmt.Errorf("node is not waiting for approval")
 	}
@@ -190,7 +214,7 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 		} else {
 			var definition *domain.WorkflowNode
 			for i := range wf.Nodes {
-				if wf.Nodes[i].ID == nodeID {
+				if wf.Nodes[i].ID == req.NodeID {
 					definition = &wf.Nodes[i]
 					break
 				}
@@ -199,26 +223,52 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 				return fmt.Errorf("approval node definition not found")
 			}
 			var err error
-			routeDecision, err = e.decideNodeRoute(context.Background(), r.ID, wf, *definition, n.GateResult.Route, routingArtifactsForNode(r, nodeID))
+			routeDecision, err = e.decideNodeRoute(context.Background(), r.ID, wf, *definition, n.GateResult.Route, routingArtifactsForNode(r, req.NodeID))
 			if err != nil {
 				return err
 			}
 		}
 	}
+	now := e.clockNow()
 	n.Status = "succeeded"
 	n.RouteDecision = routeDecision
-	n.FinishedAt = time.Now().UTC()
-	note := recordHumanContext(&r, nodeID, lang.Text("人工批准继续", "Approved to continue"), humanContext)
+	n.FinishedAt = now
+	reason := strings.TrimSpace(req.Reason)
+	effectiveReason := reason
+	if effectiveReason == "" {
+		effectiveReason = lang.Text("人工批准继续", "Approved to continue")
+	}
+	note := recordHumanContext(&r, req.NodeID, effectiveReason, req.Context)
+	n.Decision = &domain.NodeDecisionRecord{
+		Actor:          req.Actor,
+		Action:         "approve",
+		Reason:         reason,
+		Context:        req.Context,
+		TargetID:       req.NodeID,
+		At:             now,
+		GateAttempt:    n.Attempt,
+		ReworkCount:    n.ReworkCount,
+		IdempotencyKey: req.IdempotencyKey,
+	}
+	n.DecisionHistory = append(n.DecisionHistory, *n.Decision)
+	recordNodeAttemptAt(n, n.Attempt, "succeeded", nil, false, now)
 	decision := "# Approval\n\nApproved by a human gate.\n"
+	if label := decisionActorLabel(req.Actor); label != "" {
+		decision += "\n操作人：" + label + "\n"
+	}
+	decision += "\n时间：" + now.Format(time.RFC3339) + "\n"
+	if reason != "" {
+		decision += "\n原因：" + reason + "\n"
+	}
 	if note != "" {
 		decision += "\n" + note + "\n"
 	}
-	appendArtifact(&r, nodeID, n.Attempt, "decision", "decision.md", "text/markdown", []byte(decision))
+	appendArtifact(&r, req.NodeID, n.Attempt, "decision", "decision.md", "text/markdown", []byte(decision))
 	approvedMsg := lang.Text("人工门禁已通过", "Human approval passed")
-	e.event(&r, nodeID, "gate.approved", approvedMsg)
-	appendControlTelemetry(&r, nodeID, "gate.approved", approvedMsg)
+	e.event(&r, req.NodeID, "gate.approved", approvedMsg)
+	appendControlTelemetry(&r, req.NodeID, "gate.approved", approvedMsg)
 	if routeDecision != nil {
-		e.event(&r, nodeID, "route.decided", fmt.Sprintf(lang.Text("人工批准路由：%v", "Approved route: %v"), routeDecision.Values))
+		e.event(&r, req.NodeID, "route.decided", fmt.Sprintf(lang.Text("人工批准路由：%v", "Approved route: %v"), routeDecision.Values))
 	}
 	r.Status = "running"
 	// Older clients can omit the node expectation. The run revision still
@@ -323,12 +373,39 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 	return e.persistControlDecision(runID, r, len(expected) > 0)
 }
 
+func decisionActorLabel(actor domain.ActionActor) string {
+	name := strings.TrimSpace(actor.Name)
+	login := strings.TrimSpace(actor.LoginName)
+	switch {
+	case name != "" && login != "" && name != login:
+		return name + " (" + login + ")"
+	case name != "":
+		return name
+	case login != "":
+		return login
+	case actor.ID > 0:
+		return fmt.Sprintf("user:%d", actor.ID)
+	}
+	return ""
+}
+
 func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...NodeExpectation) error {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	r, ok := e.repo.RunState(runID)
 	if !ok {
 		return fmt.Errorf("run not found")
+	}
+	if node := r.Nodes[req.NodeID]; node != nil && node.Decision != nil && node.Decision.Action == "reject" {
+		record := node.Decision
+		if req.IdempotencyKey != "" && record.IdempotencyKey == req.IdempotencyKey {
+			return nil
+		}
+		if req.IdempotencyKey == "" && record.IdempotencyKey == "" && record.GateAttempt == node.Attempt && node.Status == "pending" {
+			if target := r.Nodes[record.TargetID]; target != nil && target.ReworkCount == record.ReworkCount {
+				return nil
+			}
+		}
 	}
 	if e.executes() && e.workspaceBlocked(r) {
 		return fmt.Errorf("run %s 的工作区绑定在 %s:%s，请在绑定实例上打回（或清理该 run 的 workspace 绑定后重试）", runID, r.WorkspaceHost, r.WorkspaceRoot)
@@ -380,6 +457,10 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	if !workflowUpstreamSucceeded(wf, r, target) {
 		return fmt.Errorf("reject target %s has unfinished upstream nodes", target)
 	}
+	gateAttempt := 0
+	if gate := r.Nodes[req.NodeID]; gate != nil {
+		gateAttempt = gate.Attempt
+	}
 	markLegacyRoutingReplays(&r, reset)
 	overlayLatestNodeBindings(e.repo, &r, reset)
 	var stale []string
@@ -409,6 +490,25 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 				nr.Feedback = ""
 			}
 		}
+	}
+	now := e.clockNow()
+	if gate := r.Nodes[req.NodeID]; gate != nil {
+		reworkCount := 0
+		if targetNode := r.Nodes[target]; targetNode != nil {
+			reworkCount = targetNode.ReworkCount
+		}
+		gate.Decision = &domain.NodeDecisionRecord{
+			Actor:          req.Actor,
+			Action:         "reject",
+			Reason:         req.Reason,
+			Context:        req.Context,
+			TargetID:       target,
+			At:             now,
+			GateAttempt:    gateAttempt,
+			ReworkCount:    reworkCount,
+			IdempotencyKey: req.IdempotencyKey,
+		}
+		gate.DecisionHistory = append(gate.DecisionHistory, *gate.Decision)
 	}
 	e.event(&r, req.NodeID, "gate.rejected", fmt.Sprintf("打回到 %s：%s", target, req.Reason))
 	appendControlTelemetry(&r, req.NodeID, "gate.rejected", fmt.Sprintf("打回到 %s：%s", target, req.Reason))

@@ -75,29 +75,31 @@ type WorkflowNode struct {
 	Command        string            `json:"command,omitempty"`        // legacy command-node payload
 	// AssistantTask fields configure an assistant_task node. It reuses the
 	// scheduled AI task execution adapter rather than a separate agent loop.
-	Prompt            string               `json:"prompt,omitempty"`
-	Model             string               `json:"model,omitempty"`
-	WorkspaceMode     string               `json:"workspaceMode,omitempty"`
-	RepositoryID      string               `json:"repositoryId,omitempty"`
-	References        []AssistantReference `json:"references,omitempty"`
-	MCPServerIDs      []string             `json:"mcpServerIds,omitempty"`
-	SkillIDs          []string             `json:"skillIds,omitempty"`
-	ToolIDs           []string             `json:"toolIds,omitempty"`
-	SharedTaskID      string               `json:"sharedTaskId,omitempty"`
-	SharedTaskVersion int                  `json:"sharedTaskVersion,omitempty"`
-	Parameters        map[string]string    `json:"parameters,omitempty"`
-	OutputSchema      json.RawMessage      `json:"outputSchema,omitempty"`
-	TimeoutMinutes    int                  `json:"timeoutMinutes,omitempty"`
-	ArtifactOutputs   []ArtifactContract   `json:"artifactOutputs,omitempty"`
-	JoinRule          string               `json:"joinRule,omitempty"`
-	DefaultTarget     string               `json:"defaultTarget,omitempty"`
-	RejectTo          string               `json:"rejectTo,omitempty"`
-	OnFailure         string               `json:"onFailure,omitempty"`     // fail, reject
-	RetryStrategy     string               `json:"retryStrategy,omitempty"` // targeted_fix, full_redo
-	CarryOver         []string             `json:"carryOver,omitempty"`
-	MaxAttempts       int                  `json:"maxAttempts"`
-	MaxReworks        int                  `json:"maxReworks"`
-	Notifications     []NodeNotification   `json:"notifications,omitempty"`
+	Prompt              string               `json:"prompt,omitempty"`
+	Model               string               `json:"model,omitempty"`
+	WorkspaceMode       string               `json:"workspaceMode,omitempty"`
+	RepositoryID        string               `json:"repositoryId,omitempty"`
+	References          []AssistantReference `json:"references,omitempty"`
+	MCPServerIDs        []string             `json:"mcpServerIds,omitempty"`
+	SkillIDs            []string             `json:"skillIds,omitempty"`
+	ToolIDs             []string             `json:"toolIds,omitempty"`
+	SharedTaskID        string               `json:"sharedTaskId,omitempty"`
+	SharedTaskVersion   int                  `json:"sharedTaskVersion,omitempty"`
+	Parameters          map[string]string    `json:"parameters,omitempty"`
+	OutputSchema        json.RawMessage      `json:"outputSchema,omitempty"`
+	TimeoutMinutes      int                  `json:"timeoutMinutes,omitempty"`
+	TimeoutSeconds      int                  `json:"timeoutSeconds,omitempty"`
+	RetryBackoffSeconds int                  `json:"retryBackoffSeconds,omitempty"`
+	ArtifactOutputs     []ArtifactContract   `json:"artifactOutputs,omitempty"`
+	JoinRule            string               `json:"joinRule,omitempty"`
+	DefaultTarget       string               `json:"defaultTarget,omitempty"`
+	RejectTo            string               `json:"rejectTo,omitempty"`
+	OnFailure           string               `json:"onFailure,omitempty"`     // fail, reject
+	RetryStrategy       string               `json:"retryStrategy,omitempty"` // targeted_fix, full_redo
+	CarryOver           []string             `json:"carryOver,omitempty"`
+	MaxAttempts         int                  `json:"maxAttempts"`
+	MaxReworks          int                  `json:"maxReworks"`
+	Notifications       []NodeNotification   `json:"notifications,omitempty"`
 	// NotificationMentions are who this node's failure and waiting reminders
 	// @ through a WeCom group webhook; nil keeps the LOOP notification's members.
 	NotificationMentions *BotMentions `json:"notificationMentions,omitempty"`

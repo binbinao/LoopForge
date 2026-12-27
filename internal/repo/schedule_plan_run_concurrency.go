@@ -50,7 +50,7 @@ func schedulePlanRunsFromRows(rows []schedulePlanRunRow) ([]domain.SchedulePlanR
 func (r *SchedulePlansRepo) activeSchedulePlanRunsTx(tx *gorm.DB, planID string) ([]domain.SchedulePlanRun, error) {
 	var rows []schedulePlanRunRow
 	if err := r.locking(tx.Table("schedule_plan_runs")).
-		Where("plan_id = ? AND status IN ?", planID, []string{domain.SchedulePlanRunStatusPending, domain.SchedulePlanRunStatusRunning}).
+		Where("plan_id = ? AND status IN ?", planID, []string{domain.SchedulePlanRunStatusPending, domain.SchedulePlanRunStatusRunning, domain.SchedulePlanRunStatusWaitingApproval, domain.SchedulePlanRunStatusRetrying}).
 		Order("queue_seq ASC, created_at ASC, id ASC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -371,7 +371,7 @@ func (r *SchedulePlansRepo) SchedulePlanRunLinkedRunID(planRunID string) (string
 // mirror terminal runs before making concurrency decisions.
 func (r *SchedulePlansRepo) RunningSchedulePlanRuns() ([]domain.SchedulePlanRun, error) {
 	var rows []schedulePlanRunRow
-	if err := r.DB.Table("schedule_plan_runs").Where("status = ?", domain.SchedulePlanRunStatusRunning).
+	if err := r.DB.Table("schedule_plan_runs").Where("status IN ?", []string{domain.SchedulePlanRunStatusRunning, domain.SchedulePlanRunStatusWaitingApproval, domain.SchedulePlanRunStatusRetrying}).
 		Order("created_at ASC, id ASC").Limit(500).Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -381,7 +381,7 @@ func (r *SchedulePlansRepo) RunningSchedulePlanRuns() ([]domain.SchedulePlanRun,
 // RunningSchedulePlanRunsForPlan returns one plan's running ledger rows.
 func (r *SchedulePlansRepo) RunningSchedulePlanRunsForPlan(planID string) ([]domain.SchedulePlanRun, error) {
 	var rows []schedulePlanRunRow
-	if err := r.DB.Table("schedule_plan_runs").Where("plan_id = ? AND status = ?", strings.TrimSpace(planID), domain.SchedulePlanRunStatusRunning).
+	if err := r.DB.Table("schedule_plan_runs").Where("plan_id = ? AND status IN ?", strings.TrimSpace(planID), []string{domain.SchedulePlanRunStatusRunning, domain.SchedulePlanRunStatusWaitingApproval, domain.SchedulePlanRunStatusRetrying}).
 		Order("created_at ASC, id ASC").Find(&rows).Error; err != nil {
 		return nil, err
 	}

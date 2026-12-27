@@ -606,10 +606,18 @@ func (r *SchedulePlansRepo) SyncSchedulePlanRunFromRun(id, status, errMsg, rootC
 		if err != nil {
 			return err
 		}
-		if current.Terminal() || (current.RootCauseNodeID == rootCauseNodeID && slices.Equal(current.BlockedNodeIDs, blockedNodeIDs)) {
+		desiredStatus := strings.TrimSpace(status)
+		if desiredStatus == "waiting" {
+			desiredStatus = domain.SchedulePlanRunStatusWaitingApproval
+		}
+		if desiredStatus == "" || (desiredStatus != domain.SchedulePlanRunStatusRunning && desiredStatus != domain.SchedulePlanRunStatusWaitingApproval && desiredStatus != domain.SchedulePlanRunStatusRetrying) {
+			desiredStatus = current.Status
+		}
+		if current.Terminal() || (current.Status == desiredStatus && current.RootCauseNodeID == rootCauseNodeID && slices.Equal(current.BlockedNodeIDs, blockedNodeIDs)) {
 			out = current
 			return nil
 		}
+		current.Status = desiredStatus
 		current.RootCauseNodeID = rootCauseNodeID
 		if len(blockedNodeIDs) == 0 {
 			current.BlockedNodeIDs = nil

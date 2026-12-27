@@ -47,6 +47,9 @@ type Engine struct {
 	executeRuns    bool
 	draining       bool
 	claimKick      chan struct{}
+	// clock is injectable so timeout, backoff and plan duration tests do not
+	// depend on wall-clock sleeps. Nil means time.Now.
+	clock func() time.Time
 
 	// MergeIntoBranch creates or reuses a Gongfeng MR from source→target and
 	// merges it (merge commit, source branch kept). Scheduled LOOP uses this
@@ -124,6 +127,33 @@ func (e *Engine) ConfigureKnowledge(exec *knowledge.Executor) {
 	e.mu.Lock()
 	e.knowledge = exec
 	e.mu.Unlock()
+}
+
+// SetClock injects the clock used by timeout, retry backoff and plan duration
+// enforcement. Passing nil restores the wall clock.
+func (e *Engine) SetClock(fn func() time.Time) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	e.clock = fn
+	e.mu.Unlock()
+}
+
+func (e *Engine) clockNow() time.Time {
+	e.mu.Lock()
+	fn := e.clock
+	e.mu.Unlock()
+	if fn != nil {
+		return fn().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (e *Engine) hasCustomClock() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.clock != nil
 }
 
 func (e *Engine) knowledgeExecutor() *knowledge.Executor {

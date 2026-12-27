@@ -456,7 +456,8 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.Approve(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
+			req.Actor = requestActionActor(h.deps, c.Request)
+			respond(c, h.engine.ApproveDecision(id, req, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/reject":
 		var req domain.RejectRequest
@@ -464,6 +465,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
+			req.Actor = requestActionActor(h.deps, c.Request)
 			respond(c, h.engine.Reject(id, req, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/retry":
@@ -515,6 +517,14 @@ func (h *runsHandlers) run(c *gin.Context) {
 	default:
 		c.Status(http.StatusNotFound)
 	}
+}
+
+func requestActionActor(d *deps, r *http.Request) domain.ActionActor {
+	user, ok := d.requestUser(r, true)
+	if !ok || user == nil {
+		return domain.ActionActor{}
+	}
+	return domain.ActionActor{ID: user.ID, LoginName: user.LoginName, Name: user.ChineseName}
 }
 
 // artifactFileName names a downloaded deliverable after the file it came from,

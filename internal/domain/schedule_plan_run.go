@@ -11,9 +11,11 @@ const (
 	SchedulePlanTriggerOriginTimer  = "timer"
 	SchedulePlanTriggerOriginManual = "manual_run"
 
-	SchedulePlanRunStatusPending = "pending"
-	SchedulePlanRunStatusRunning = "running"
-	SchedulePlanRunStatusQueued  = "queued"
+	SchedulePlanRunStatusPending         = "pending"
+	SchedulePlanRunStatusRunning         = "running"
+	SchedulePlanRunStatusWaitingApproval = "waiting_approval"
+	SchedulePlanRunStatusRetrying        = "retrying"
+	SchedulePlanRunStatusQueued          = "queued"
 	// SchedulePlanRunStatusCancelling is the durable intent state for a
 	// displaced or explicitly cancelled trigger whose linked run has not yet
 	// been confirmed cancelled. It is intentionally non-terminal so recovery
@@ -68,6 +70,26 @@ type SchedulePlanRun struct {
 	CreatedAt         time.Time         `json:"createdAt"`
 	UpdatedAt         time.Time         `json:"updatedAt"`
 	Revision          int               `json:"revision"`
+}
+
+// SchedulePlanRunStatusForRun maps a live Run onto the plan ledger status
+// operators see. Waiting runs distinguish human approval gates from retry
+// backoff so the two parked states are not conflated.
+func SchedulePlanRunStatusForRun(run Run) string {
+	switch run.Status {
+	case "waiting":
+		if run.HasWaitingApprovalNode() {
+			return SchedulePlanRunStatusWaitingApproval
+		}
+		if run.HasRetryingNode() {
+			return SchedulePlanRunStatusRetrying
+		}
+		return SchedulePlanRunStatusWaitingApproval
+	case "running":
+		return SchedulePlanRunStatusRunning
+	default:
+		return run.Status
+	}
 }
 
 func SchedulePlanRunTerminal(status string) bool {
