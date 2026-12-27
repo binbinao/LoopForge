@@ -18,17 +18,17 @@ const (
 	SchedulePlanEventApprovalWaitStarted = "plan.approval.wait.started"
 	SchedulePlanEventApprovalWaitEnded   = "plan.approval.wait.ended"
 
-	SchedulePlanMetricTickDurationMs    = "scheduler.tick.duration_ms"
-	SchedulePlanMetricLeaseContention   = "scheduler.lease_contention"
-	SchedulePlanMetricRunsQueued        = "scheduler.runs.queued"
-	SchedulePlanMetricRunsSkipped       = "scheduler.runs.skipped"
-	SchedulePlanMetricRunsRecovered     = "scheduler.runs.recovered"
-	SchedulePlanMetricRunsTriggered     = "scheduler.runs.triggered"
-	SchedulePlanMetricStateTransitions  = "plan.run.transitions"
-	SchedulePlanMetricNodeDurationMs    = "plan.node.duration_ms"
-	SchedulePlanMetricApprovalWaitMs    = "plan.approval.wait_ms"
-	SchedulePlanMetricUnitMilliseconds  = "ms"
-	SchedulePlanMetricUnitCount         = "count"
+	SchedulePlanMetricTickDurationMs   = "scheduler.tick.duration_ms"
+	SchedulePlanMetricLeaseContention  = "scheduler.lease_contention"
+	SchedulePlanMetricRunsQueued       = "scheduler.runs.queued"
+	SchedulePlanMetricRunsSkipped      = "scheduler.runs.skipped"
+	SchedulePlanMetricRunsRecovered    = "scheduler.runs.recovered"
+	SchedulePlanMetricRunsTriggered    = "scheduler.runs.triggered"
+	SchedulePlanMetricStateTransitions = "plan.run.transitions"
+	SchedulePlanMetricNodeDurationMs   = "plan.node.duration_ms"
+	SchedulePlanMetricApprovalWaitMs   = "plan.approval.wait_ms"
+	SchedulePlanMetricUnitMilliseconds = "ms"
+	SchedulePlanMetricUnitCount        = "count"
 )
 
 // SchedulePlanEvent is a structured, queryable scheduler/execution event.
