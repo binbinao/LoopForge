@@ -17,8 +17,8 @@ import (
 )
 
 var (
-	ErrSchedulePlanRunNotFound    = errors.New("schedule plan run not found")
-	ErrSchedulePlanRunLeaseLost   = errors.New("schedule plan run lease lost")
+	ErrSchedulePlanRunNotFound     = errors.New("schedule plan run not found")
+	ErrSchedulePlanRunLeaseLost    = errors.New("schedule plan run lease lost")
 	ErrSchedulePlanRunNotRetryable = errors.New("schedule plan run is not retryable")
 )
 
