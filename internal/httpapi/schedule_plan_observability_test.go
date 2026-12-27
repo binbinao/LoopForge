@@ -171,6 +171,44 @@ func TestSchedulePlanUsageObservabilityAndNotificationIsolation(t *testing.T) {
 		t.Fatalf("transition metric = %+v (all %+v)", metric, metrics.Metrics)
 	}
 
+	if _, err := f.store.GrantPlatformAdmin(f.viewer.LoginName); err != nil {
+		t.Fatalf("grant admin: %v", err)
+	}
+	globalEvents := decodePlanResponse[schedulePlanEventsResponse](t,
+		planRequestAuthed(t, f.server, f.viewer, http.MethodGet, "/api/schedule-observability/events?projectId=spr-project", nil), http.StatusOK)
+	foundGlobalTransition, foundGlobalDuration := false, false
+	for _, event := range globalEvents.Items {
+		if event.ProjectID != "spr-project" {
+			t.Fatalf("global project events leaked other project: %+v", event)
+		}
+		if event.Type == domain.SchedulePlanEventRunTransitioned {
+			foundGlobalTransition = true
+		}
+		if event.Type == domain.SchedulePlanEventNodeDuration && event.DurationMs == 1500 {
+			foundGlobalDuration = true
+		}
+	}
+	if !foundGlobalTransition || !foundGlobalDuration {
+		t.Fatalf("global project events missing transition=%v node duration=%v: %+v", foundGlobalTransition, foundGlobalDuration, globalEvents.Items)
+	}
+	globalMetrics := decodePlanResponse[schedulePlanMetricsResponse](t,
+		planRequestAuthed(t, f.server, f.viewer, http.MethodGet, "/api/schedule-observability/metrics?projectId=spr-project", nil), http.StatusOK)
+	foundGlobalDurationMetric := false
+	for _, metric := range globalMetrics.Metrics {
+		if metric.Name == domain.SchedulePlanMetricNodeDurationMs {
+			foundGlobalDurationMetric = true
+			if metric.Sum != 1500 || metric.Count != 1 {
+				t.Fatalf("global node duration metric = %+v", metric)
+			}
+		}
+	}
+	if !foundGlobalDurationMetric {
+		t.Fatalf("global node duration metric missing: %+v", globalMetrics.Metrics)
+	}
+	if err := f.store.RevokePlatformAdmin(f.viewer.LoginName); err != nil {
+		t.Fatalf("revoke admin: %v", err)
+	}
+
 	for _, path := range []string{
 		"/api/schedule-plans/" + plan.ID + "/usage",
 		"/api/schedule-plans/" + plan.ID + "/events",
@@ -263,6 +301,21 @@ func TestSchedulePlanWaitingApprovalAndCompletionNotifications(t *testing.T) {
 	}
 	if !foundWait {
 		t.Fatalf("approval wait metric missing: %+v", metrics.Metrics)
+	}
+	if _, err := f.store.GrantPlatformAdmin(f.viewer.LoginName); err != nil {
+		t.Fatalf("grant admin: %v", err)
+	}
+	globalEvents := decodePlanResponse[schedulePlanEventsResponse](t,
+		planRequestAuthed(t, f.server, f.viewer, http.MethodGet,
+			"/api/schedule-observability/events?projectId=spr-project&type="+domain.SchedulePlanEventApprovalWaitEnded, nil), http.StatusOK)
+	if globalEvents.Total != 1 || globalEvents.Items[0].DurationMs != 120000 {
+		t.Fatalf("global approval wait events = %+v", globalEvents)
+	}
+	globalMetrics := decodePlanResponse[schedulePlanMetricsResponse](t,
+		planRequestAuthed(t, f.server, f.viewer, http.MethodGet,
+			"/api/schedule-observability/metrics?projectId=spr-project&metric="+domain.SchedulePlanMetricApprovalWaitMs, nil), http.StatusOK)
+	if metric := metricSummary(t, globalMetrics.Metrics, domain.SchedulePlanMetricApprovalWaitMs); metric.Count != 1 || metric.Sum != 120000 {
+		t.Fatalf("global approval wait metric = %+v", metric)
 	}
 }
 
