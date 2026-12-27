@@ -100,8 +100,12 @@ type Engine struct {
 	WorkspaceCheckpointTransport func(context.Context, domain.Run, domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error)
 	SelectSOPSandbox             func(context.Context, SOPSandboxSelection) string
 	GenerateSOPWorkBranch        func(context.Context, SOPWorkBranchRequest) (string, error)
-	ResolveGitCommitIdentity     func(ctx context.Context, userID int64, cred domain.GitHTTPCredentialSecret) (name, email string)
-	maintenanceOnce              sync.Once
+	// ExecuteAssistantTask runs an assistant_task node through the shared
+	// scheduled AI task adapter. The adapter owns sessions, tools, approvals,
+	// credentials and usage; the engine owns node state and retries.
+	ExecuteAssistantTask     func(context.Context, domain.AssistantTaskExecutionRequest) (domain.AssistantTaskExecutionResult, error)
+	ResolveGitCommitIdentity func(ctx context.Context, userID int64, cred domain.GitHTTPCredentialSecret) (name, email string)
+	maintenanceOnce          sync.Once
 }
 
 var ErrExecutionDisabled = errors.New("run execution is disabled on this instance")

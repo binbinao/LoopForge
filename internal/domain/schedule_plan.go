@@ -130,6 +130,13 @@ func NormalizeAndValidateSchedulePlan(p *SchedulePlan) error {
 	if err := ValidateWorkflowDAG(p.WorkflowSnapshot); err != nil {
 		return fmt.Errorf("工作流定义无效: %v", err)
 	}
+	for _, node := range p.WorkflowSnapshot.Nodes {
+		if node.Type == "assistant_task" {
+			if err := ValidateAssistantTaskNode(node); err != nil {
+				return err
+			}
+		}
+	}
 
 	if p.Cron != "" && p.IntervalSec > 0 {
 		return fmt.Errorf("Cron 表达式和触发间隔只能设置一个")

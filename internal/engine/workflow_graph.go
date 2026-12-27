@@ -221,6 +221,10 @@ func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
 func validateNode(workflowID string, n domain.WorkflowNode) error {
 	switch n.Type {
 	case "agent", "approval":
+	case "assistant_task":
+		if err := domain.ValidateAssistantTaskNode(n); err != nil {
+			return err
+		}
 	case "sop":
 		if strings.TrimSpace(n.SOPWorkflowID) == "" {
 			return fmt.Errorf("node %s sopWorkflowId is required", n.ID)

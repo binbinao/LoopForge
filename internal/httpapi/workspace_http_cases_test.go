@@ -22,7 +22,7 @@ func TestPlatformWorkspaceFileSlotsAreIndependent(t *testing.T) {
 	var runs *runsHandlers
 	f.h = newWithNotifications(f.s, f.e, nil, "", "", notification.New(f.s), nil, func(_ *assistantHandlers, h *runsHandlers) {
 		runs = h
-	})
+	}, nil)
 	for _, id := range []string{"workspace-busy", "workspace-available", "workspace-child"} {
 		run := domain.Run{ID: id, Status: "succeeded", ExecutionContext: domain.TelemetryContext{ProjectID: "platform"}}
 		if id == "workspace-child" {
