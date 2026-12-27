@@ -40,36 +40,41 @@ const (
 // and manual creation settle it inside the same transaction that advances the
 // plan's next fire time or creates the manual request.
 type SchedulePlanRun struct {
-	ID                string            `json:"id"`
-	PlanID            string            `json:"planId"`
-	ProjectID         string            `json:"projectId"`
-	PlanRevision      int               `json:"planRevision"`
-	WorkflowID        string            `json:"workflowId"`
-	PlanSnapshot      SchedulePlan      `json:"planSnapshot"`
-	TriggerOrigin     string            `json:"triggerOrigin"`
-	TriggerKey        string            `json:"triggerKey,omitempty"`
-	IdempotencyKey    string            `json:"idempotencyKey,omitempty"`
-	ScheduledFor      *time.Time        `json:"scheduledFor,omitempty"`
-	Parameters        map[string]string `json:"parameters,omitempty"`
-	RunID             string            `json:"runId,omitempty"`
-	Status            string            `json:"status"`
-	SkipReason        string            `json:"skipReason,omitempty"`
-	QueueReason       string            `json:"queueReason,omitempty"`
-	QueuedAt          *time.Time        `json:"queuedAt,omitempty"`
-	QueueSeq          int64             `json:"queueSeq,omitempty"`
-	Error             string            `json:"error,omitempty"`
-	RootCauseNodeID   string            `json:"rootCauseNodeId,omitempty"`
-	BlockedNodeIDs    []string          `json:"blockedNodeIds,omitempty"`
-	RequestedByUserID int64             `json:"requestedByUserId,omitempty"`
-	RunAsUserID       int64             `json:"runAsUserId,omitempty"`
-	LeaseOwner        string            `json:"leaseOwner,omitempty"`
-	LeaseUntil        *time.Time        `json:"leaseUntil,omitempty"`
-	Attempts          int               `json:"attempts,omitempty"`
-	StartedAt         *time.Time        `json:"startedAt,omitempty"`
-	FinishedAt        *time.Time        `json:"finishedAt,omitempty"`
-	CreatedAt         time.Time         `json:"createdAt"`
-	UpdatedAt         time.Time         `json:"updatedAt"`
-	Revision          int               `json:"revision"`
+	ID                string                  `json:"id"`
+	PlanID            string                  `json:"planId"`
+	ProjectID         string                  `json:"projectId"`
+	PlanRevision      int                     `json:"planRevision"`
+	WorkflowID        string                  `json:"workflowId"`
+	PlanSnapshot      SchedulePlan            `json:"planSnapshot"`
+	TriggerOrigin     string                  `json:"triggerOrigin"`
+	TriggerKey        string                  `json:"triggerKey,omitempty"`
+	IdempotencyKey    string                  `json:"idempotencyKey,omitempty"`
+	ScheduledFor      *time.Time              `json:"scheduledFor,omitempty"`
+	Parameters        map[string]string       `json:"parameters,omitempty"`
+	RunID             string                  `json:"runId,omitempty"`
+	Status            string                  `json:"status"`
+	SkipReason        string                  `json:"skipReason,omitempty"`
+	QueueReason       string                  `json:"queueReason,omitempty"`
+	QueuedAt          *time.Time              `json:"queuedAt,omitempty"`
+	QueueSeq          int64                   `json:"queueSeq,omitempty"`
+	Error             string                  `json:"error,omitempty"`
+	RootCauseNodeID   string                  `json:"rootCauseNodeId,omitempty"`
+	BlockedNodeIDs    []string                `json:"blockedNodeIds,omitempty"`
+	RequestedByUserID int64                   `json:"requestedByUserId,omitempty"`
+	RunAsUserID       int64                   `json:"runAsUserId,omitempty"`
+	LeaseOwner        string                  `json:"leaseOwner,omitempty"`
+	LeaseUntil        *time.Time              `json:"leaseUntil,omitempty"`
+	Attempts          int                     `json:"attempts,omitempty"`
+	StartedAt         *time.Time              `json:"startedAt,omitempty"`
+	FinishedAt        *time.Time              `json:"finishedAt,omitempty"`
+	CreatedAt         time.Time               `json:"createdAt"`
+	UpdatedAt         time.Time               `json:"updatedAt"`
+	Revision          int                     `json:"revision"`
+	PlanName          string                  `json:"planName,omitempty"`
+	Notifications     []NotificationBinding   `json:"notifications,omitempty"`
+	TraceID           string                  `json:"traceId,omitempty"`
+	Usage             TokenUsage              `json:"usage"`
+	NodeUsage         []SchedulePlanNodeUsage `json:"nodeUsage,omitempty"`
 }
 
 // SchedulePlanRunStatusForRun maps a live Run onto the plan ledger status
@@ -116,6 +121,7 @@ type SchedulePlanLaunch struct {
 	Parameters        map[string]string
 	RequestedByUserID int64
 	Input             string
+	TraceID           string
 }
 
 // SchedulePlanRunRunID derives the normal Run ID from the ledger ID. The

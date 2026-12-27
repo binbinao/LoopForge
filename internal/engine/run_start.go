@@ -288,7 +288,10 @@ func (e *Engine) startWorkflowDefinitionSeededWithOptions(ctx context.Context, w
 	if len(repositories) > 0 {
 		firstRepository = repositories[0]
 	}
-	executionContext.RunID, executionContext.TraceID, executionContext.WorkflowID, executionContext.WorkflowVersion = id, id, workflowID, wf.Version
+	executionContext.RunID, executionContext.WorkflowID, executionContext.WorkflowVersion = id, workflowID, wf.Version
+	if strings.TrimSpace(executionContext.TraceID) == "" {
+		executionContext.TraceID = id
+	}
 	wf.SandboxSnapshot = sandbox
 	wf.RoutingRoleFingerprints = captureRoutingRoleFingerprints(e.repo, wf)
 	var canaryNames []string

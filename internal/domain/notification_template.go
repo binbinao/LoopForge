@@ -15,7 +15,7 @@ const NotificationURLMarker = "__AGENTFLOW_NOTIFICATION_URL__"
 var notificationVariable = regexp.MustCompile(`\{\{\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\}\}`)
 var notificationJSONBlock = regexp.MustCompile("(?s)```notification[ \\t]*\\r?\\n(.*?)\\r?\\n```")
 var notificationSecretPattern = regexp.MustCompile(`(?i)\b(api[_-]?key|secret|token|authorization)["']?\s*[=:]\s*["']?(?:Bearer\s+)?[^\s,;"']+`)
-var NotificationVariableNames = []string{"project", "workflow", "node", "status", "url", "issue.title", "issue.id", "input", "result", "error", "task.name", "ai.summary", "ai.title", "ai.body"}
+var NotificationVariableNames = []string{"project", "workflow", "node", "status", "url", "issue.title", "issue.id", "input", "result", "error", "task.name", "plan.name", "plan.id", "planRun.id", "run.id", "ai.summary", "ai.title", "ai.body"}
 
 type NotificationContext struct {
 	Language   locale.Language `json:",omitempty"`
@@ -43,6 +43,20 @@ func NotificationUsesAI(binding NotificationBinding) bool {
 	return false
 }
 func ValidateNotificationBinding(binding NotificationBinding) error {
+	return validateNotificationBindingBase(binding, binding.Scope)
+}
+
+// ValidateSchedulePlanNotificationBinding validates a plan-level binding.
+// Plans freeze bindings per ledger run and can fire on plan cancellation and
+// pending approval in addition to success/failure.
+func ValidateSchedulePlanNotificationBinding(binding NotificationBinding) error {
+	if binding.Scope != "" && binding.Scope != "run" {
+		return fmt.Errorf("计划通知触发范围无效")
+	}
+	return validateNotificationBindingBase(binding, "")
+}
+
+func validateNotificationBindingBase(binding NotificationBinding, eventScope string) error {
 	if binding.WaitingPolicy != "" && binding.WaitingPolicy != "actionable" && binding.WaitingPolicy != "event" {
 		return fmt.Errorf("等待通知策略无效")
 	}
@@ -66,7 +80,7 @@ func ValidateNotificationBinding(binding NotificationBinding) error {
 			return err
 		}
 	}
-	return validateNotificationEvents(binding.Events, binding.Scope)
+	return validateNotificationEvents(binding.Events, eventScope)
 }
 
 // validateNotificationTemplate accepts only whitelisted {{variable}}
@@ -92,7 +106,7 @@ func validateNotificationEvents(events []string, scope string) error {
 	}
 	seen := map[string]bool{}
 	for _, event := range events {
-		supported := event == "succeeded" || event == "failed" || event == "waiting"
+		supported := event == "succeeded" || event == "failed" || event == "waiting" || event == "cancelled"
 		if seen[event] || !supported || (scope == "run" && event == "waiting") {
 			return fmt.Errorf("不支持的通知触发条件")
 		}
@@ -130,7 +144,17 @@ func ParseNotificationResult(result string) (AINotificationContent, string, bool
 	return ai, result, false
 }
 func RenderNotification(binding NotificationBinding, ctx NotificationContext) (string, string, error) {
-	if err := ValidateNotificationBinding(binding); err != nil {
+	return renderNotification(binding, ctx, ValidateNotificationBinding)
+}
+
+// RenderSchedulePlanNotification renders a plan-level binding with the
+// plan-run defaults and variables.
+func RenderSchedulePlanNotification(binding NotificationBinding, ctx NotificationContext) (string, string, error) {
+	return renderNotification(binding, ctx, ValidateSchedulePlanNotificationBinding)
+}
+
+func renderNotification(binding NotificationBinding, ctx NotificationContext, validate func(NotificationBinding) error) (string, string, error) {
+	if err := validate(binding); err != nil {
 		return "", "invalid", err
 	}
 	values := map[string]string{}
@@ -199,6 +223,8 @@ func notificationTemplate(binding NotificationBinding, sourceType string, langua
 		return lang.Text("### {{ai.title}}\n\n{{ai.body}}\n\n触发时状态：{{status}}\n\n{{url}}", "### {{ai.title}}\n\n{{ai.body}}\n\nStatus: {{status}}\n\n{{url}}")
 	case binding.Scope == "run":
 		return lang.Text("### 需求「{{issue.title}}」的 LOOP 已完成\n\n{{result}}\n\n{{url}}", "### LOOP completed for {{issue.title}}\n\n{{result}}\n\n{{url}}")
+	case sourceType == "schedule_plan":
+		return lang.Text("### {{plan.name}} · {{status}}\n\n计划运行：{{planRun.id}}\n查看详情：{{url}}", "### {{plan.name}} · {{status}}\n\nPlan run: {{planRun.id}}\nView details: {{url}}")
 	case sourceType == "schedule_job" || sourceType == "assistant_task":
 		return "### {{task.name}} · {{status}}\n\n{{url}}"
 	default:

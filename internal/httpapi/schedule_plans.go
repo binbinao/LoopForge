@@ -631,6 +631,10 @@ func (h *schedulePlansHandlers) createSchedulePlan(c *gin.Context, payload *sche
 		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusBadRequest, "invalid_plan", err.Error()))
 		return
 	}
+	if err := h.repo.ValidateSchedulePlanNotificationBindings(plan.ProjectID, plan.Notifications); err != nil {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusBadRequest, "invalid_plan", err.Error()))
+		return
+	}
 	saved, err := h.repo.PutSchedulePlan(plan, 0)
 	if err != nil {
 		writeSchedulePlanAPIError(c, schedulePlanRepoError(err))
@@ -691,6 +695,9 @@ func applySchedulePlanUpdate(plan *domain.SchedulePlan, payload *schedulePlanWri
 	}
 	if hasSchedulePlanField(fields, "timeoutMinutes") {
 		plan.TimeoutMinutes = payload.TimeoutMinutes
+	}
+	if hasSchedulePlanField(fields, "notifications") {
+		plan.Notifications = payload.Notifications
 	}
 	return nil
 }
@@ -802,6 +809,10 @@ func (h *schedulePlansHandlers) updateSchedulePlan(c *gin.Context, id string, pa
 		return
 	}
 	if err := validateAssistantTaskWorkflowConfig(h.repo, merged.ProjectID, merged.WorkflowSnapshot.Nodes, merged.RunAsUserID); err != nil {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusBadRequest, "invalid_plan", err.Error()))
+		return
+	}
+	if err := h.repo.ValidateSchedulePlanNotificationBindings(merged.ProjectID, merged.Notifications); err != nil {
 		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusBadRequest, "invalid_plan", err.Error()))
 		return
 	}

@@ -155,13 +155,36 @@ func (s *Service) send(ctx context.Context, bot domain.NotificationBot, targetID
 		}
 	}
 	if len(delivery) > 0 && bot.InteractionEnabled && s.Interactions != nil && delivery[0].NodeID != "" && delivery[0].TargetType != "" && (delivery[0].EventType == "waiting" || delivery[0].EventType == "failed") {
-		detailURL := ""
-		if address := s.PublicAddress(); domain.UsablePublicURL(address) {
-			detailURL = address + "/#/runs/" + url.PathEscape(delivery[0].RunID)
-		}
+		detailURL := s.notificationURL(delivery[0])
 		return s.Interactions.QueueNotificationCard(ctx, bot, delivery[0], content, detailURL)
 	}
 	return s.Provider.Send(ctx, bot.BotID, secret, targetID, content)
+}
+
+// notificationURL resolves the public deep link for a delivery's source.
+func (s *Service) notificationURL(item domain.NotificationDelivery) string {
+	address := s.PublicAddress()
+	if !domain.UsablePublicURL(address) {
+		return ""
+	}
+	switch item.SourceType {
+	case "schedule_job":
+		return address + "/#/issues"
+	case "assistant_task":
+		return address + "/#/dashboard"
+	case "schedule_plan":
+		if ledger, ok := s.Store.SchedulePlanRun(item.SourceID); ok && ledger.PlanID != "" {
+			target := address + "/#/schedule-plans/" + url.PathEscape(ledger.PlanID)
+			if ledger.ID != "" {
+				target += "?run=" + url.QueryEscape(ledger.ID)
+			}
+			return target
+		}
+	}
+	if item.RunID == "" {
+		return ""
+	}
+	return address + "/#/runs/" + url.PathEscape(item.RunID)
 }
 
 // sendWeComOrigin sends a message back to the WeCom conversation a run was
@@ -285,13 +308,27 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	if item.SourceType == "assistant_task" && !s.Store.AssistantTaskExists(item.ProjectID, item.SourceID) {
 		return finish("cancelled", "AI 助手任务已删除或项目已变更")
 	}
-	if item.RunID != "" {
-		run, ok := s.Store.RunState(item.RunID)
-		if !ok {
-			return finish("expired", "运行已删除")
+	if item.SourceType == "schedule_plan" {
+		ledger, ok := s.Store.SchedulePlanRun(item.SourceID)
+		if !ok || ledger.ProjectID != item.ProjectID {
+			return finish("cancelled", "计划运行已删除或项目已变更")
 		}
-		if actionableWaiting && waitingNodeStale(run, *item) {
-			return finish("expired", "节点已无需人工处理")
+	}
+	if item.RunID != "" {
+		if item.SourceType == "schedule_plan" {
+			if actionableWaiting {
+				if run, ok := s.Store.RunState(item.RunID); ok && waitingNodeStale(run, *item) {
+					return finish("expired", "节点已无需人工处理")
+				}
+			}
+		} else {
+			run, ok := s.Store.RunState(item.RunID)
+			if !ok {
+				return finish("expired", "运行已删除")
+			}
+			if actionableWaiting && waitingNodeStale(run, *item) {
+				return finish("expired", "节点已无需人工处理")
+			}
 		}
 	}
 	if item.EventType == "waiting" && item.WaitingPolicy == "event" {
@@ -311,14 +348,8 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	}
 	content := item.Content
 	link := "请在平台运行记录中查看"
-	if address := s.PublicAddress(); domain.UsablePublicURL(address) {
-		if item.SourceType == "schedule_job" {
-			link = address + "/#/issues"
-		} else if item.SourceType == "assistant_task" {
-			link = address + "/#/dashboard"
-		} else {
-			link = address + "/#/runs/" + url.PathEscape(item.RunID)
-		}
+	if target := s.notificationURL(*item); target != "" {
+		link = target
 	}
 	content = strings.ReplaceAll(content, domain.NotificationURLMarker, link)
 	if item.ContentSource == "" {

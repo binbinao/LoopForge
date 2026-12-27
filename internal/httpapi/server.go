@@ -738,6 +738,9 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.PATCH("/api/schedule-plans/:id/archive", api.schedulePlans.archiveSchedulePlan)
 	g.PUT("/api/schedule-plans/:id/archive", api.schedulePlans.archiveSchedulePlan)
 	g.GET("/api/schedule-plans/:id/preview", api.schedulePlans.schedulePlanPreview)
+	g.GET("/api/schedule-plans/:id/usage", api.schedulePlans.schedulePlanUsage)
+	g.GET("/api/schedule-plans/:id/events", api.schedulePlans.schedulePlanEvents)
+	g.GET("/api/schedule-plans/:id/metrics", api.schedulePlans.schedulePlanMetrics)
 	g.GET("/api/schedule-plans/:id/runs", api.schedulePlans.schedulePlanRuns)
 	g.POST("/api/schedule-plans/:id/runs", api.schedulePlans.schedulePlanRuns)
 	g.POST("/api/schedule-plans/:id/run", api.schedulePlans.triggerSchedulePlan)
@@ -745,6 +748,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/schedule-plans/:id/runs/:runId", api.schedulePlans.schedulePlanRunScoped)
 	g.POST("/api/schedule-plans/:id/runs/:runId/cancel", api.schedulePlans.cancelSchedulePlanRunScoped)
 	g.GET("/api/schedule-plan-runs/:id", api.schedulePlans.schedulePlanRun)
+	g.GET("/api/schedule-plan-runs/:id/events", api.schedulePlans.schedulePlanRunEvents)
+	g.GET("/api/schedule-plan-runs/:id/metrics", api.schedulePlans.schedulePlanRunMetrics)
 	g.POST("/api/schedule-plan-runs/:id/cancel", api.schedulePlans.cancelSchedulePlanRun)
 
 	// --- runner management plane ---

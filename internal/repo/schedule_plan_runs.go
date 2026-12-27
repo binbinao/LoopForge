@@ -289,6 +289,8 @@ func (r *SchedulePlansRepo) claimDueSchedulePlan(planID string, now time.Time, l
 			PlanRevision: p.Revision, WorkflowID: p.WorkflowID, PlanSnapshot: snapshot,
 			TriggerOrigin: domain.SchedulePlanTriggerOriginTimer, TriggerKey: triggerKey,
 			ScheduledFor: &due, RunAsUserID: runAs,
+			PlanName: p.Name, Notifications: append([]domain.NotificationBinding(nil), p.Notifications...),
+			TraceID:   domain.NewTraceID(),
 			CreatedAt: now, UpdatedAt: now, Revision: 1,
 		}
 		params, err := domain.ResolveSchedulePlanRunParameters(snapshot, nil)
@@ -442,6 +444,8 @@ func (r *SchedulePlansRepo) AdmitManualSchedulePlanRun(planID, idempotencyKey st
 			TriggerOrigin: domain.SchedulePlanTriggerOriginManual, TriggerKey: triggerKey,
 			IdempotencyKey: idempotencyKey, Parameters: resolved,
 			RequestedByUserID: requestedByUserID, RunAsUserID: runAs,
+			PlanName: p.Name, Notifications: append([]domain.NotificationBinding(nil), p.Notifications...),
+			TraceID:   domain.NewTraceID(),
 			CreatedAt: now, UpdatedAt: now, Revision: 1,
 		}
 		admitted, inserted, cancelled, err := r.admitSchedulePlanRunTx(tx, p, ledger, now, leaseOwner, leaseTTL)

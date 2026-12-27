@@ -292,6 +292,32 @@ type schedulePlanRunRow struct {
 
 func (schedulePlanRunRow) TableName() string { return "schedule_plan_runs" }
 
+// schedulePlanEventRow is one durable scheduler/execution event or metric
+// sample. Payload keeps the full domain event while indexed columns serve
+// bounded filtering and metric aggregation.
+type schedulePlanEventRow struct {
+	ID          string     `gorm:"column:id;primaryKey;size:64"`
+	PlanID      string     `gorm:"column:plan_id;size:64;index:idx_schedule_plan_events_plan_ts,priority:1"`
+	PlanRunID   string     `gorm:"column:plan_run_id;size:64;index:idx_schedule_plan_events_run"`
+	ProjectID   string     `gorm:"column:project_id;size:64;index:idx_schedule_plan_events_project"`
+	RunID       string     `gorm:"column:run_id;size:64;index:idx_schedule_plan_events_runid"`
+	NodeID      string     `gorm:"column:node_id;size:64"`
+	TraceID     string     `gorm:"column:trace_id;size:64;index:idx_schedule_plan_events_trace"`
+	SpanID      string     `gorm:"column:span_id;size:64"`
+	EventType   string     `gorm:"column:event_type;size:64;index:idx_schedule_plan_events_type"`
+	Phase       string     `gorm:"column:phase;size:32"`
+	MetricName  string     `gorm:"column:metric_name;size:64;index:idx_schedule_plan_events_metric"`
+	MetricValue float64    `gorm:"column:metric_value"`
+	MetricUnit  string     `gorm:"column:metric_unit;size:16"`
+	DurationMs  int64      `gorm:"column:duration_ms"`
+	Message     string     `gorm:"column:message;size:512"`
+	Timestamp   time.Time  `gorm:"column:timestamp;index:idx_schedule_plan_events_plan_ts,priority:2;index:idx_schedule_plan_events_ts"`
+	Payload     []byte     `gorm:"column:payload;type:json"`
+	Created     *time.Time `gorm:"column:created_at"`
+}
+
+func (schedulePlanEventRow) TableName() string { return "schedule_plan_events" }
+
 // scheduleJobExecutionRow is one schedule job execution; the indexed columns
 // mirror the payload for filtering.
 type scheduleJobExecutionRow struct {
@@ -945,7 +971,7 @@ func allModels() []any {
 		projectRow{}, projectMemberRow{}, projectJoinRequestRow{}, projectCredentialRow{}, repositoryRow{}, businessDomainRow{}, businessDomainAssignmentRow{},
 		agentRow{}, ruleRow{}, skillRow{}, skillFileRow{}, mcpServerRow{}, mcpFileRow{}, executorRow{},
 		sandboxRow{},
-		workflowRow{}, syncConfigRow{}, scheduleJobRow{}, schedulePlanRow{}, schedulePlanRunRow{}, scheduleJobExecutionRow{}, scheduleJobExecutionStatRow{}, sharedScheduleVersionRow{},
+		workflowRow{}, syncConfigRow{}, scheduleJobRow{}, schedulePlanRow{}, schedulePlanRunRow{}, schedulePlanEventRow{}, scheduleJobExecutionRow{}, scheduleJobExecutionStatRow{}, sharedScheduleVersionRow{},
 		issueRow{}, issueCommentRow{}, issueImageRow{}, issueAttachmentRow{}, taskRow{},
 		runAdmissionLockRow{}, runRow{}, runNodeRow{}, runEventRow{}, runTelemetryRow{}, runLogRow{}, runArtifactRow{}, runArtifactBlobRow{}, runArtifactBlobChunk{}, runEvalRow{}, runIssueAssetRow{},
 		runPreviewRow{}, previewSessionRow{}, previewBlobRow{}, WorkspaceCheckpoint{}, workspaceCheckpointChunk{},

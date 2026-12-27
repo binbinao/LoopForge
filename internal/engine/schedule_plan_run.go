@@ -54,6 +54,7 @@ func (e *Engine) StartSchedulePlanRun(ctx context.Context, launch domain.Schedul
 	executionContext := domain.TelemetryContext{
 		ProjectID:         strings.TrimSpace(plan.ProjectID),
 		ResponsibleUserID: runAs,
+		TraceID:           strings.TrimSpace(launch.TraceID),
 	}
 	input := strings.TrimSpace(launch.Input)
 	if input == "" {
