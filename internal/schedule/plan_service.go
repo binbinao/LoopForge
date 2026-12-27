@@ -618,6 +618,32 @@ func (p *PlanService) TriggerManual(ctx context.Context, planID, idempotencyKey 
 	if err != nil {
 		return domain.SchedulePlanRun{}, false, err
 	}
+	return p.materializeAdmission(ctx, admission, input)
+}
+
+// RetryFailed schedules a new manual plan run from a failed ledger's frozen
+// snapshot. The failed source ledger is never modified; repeated calls with
+// the same idempotency key return the same new ledger.
+func (p *PlanService) RetryFailed(ctx context.Context, sourceID, idempotencyKey string, requestedByUserID int64, input string) (domain.SchedulePlanRun, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	p.syncRunningLedgers()
+	if err := p.recoverCancellingLedgers(); err != nil {
+		return domain.SchedulePlanRun{}, false, err
+	}
+	if err := p.cleanupTerminalCancelledRuns(); err != nil {
+		return domain.SchedulePlanRun{}, false, err
+	}
+	now := p.now().UTC()
+	admission, err := p.repo.AdmitRetrySchedulePlanRun(sourceID, idempotencyKey, requestedByUserID, p.instanceID, p.leaseTTL, now)
+	if err != nil {
+		return domain.SchedulePlanRun{}, false, err
+	}
+	return p.materializeAdmission(ctx, admission, input)
+}
+
+func (p *PlanService) materializeAdmission(ctx context.Context, admission repo.SchedulePlanRunAdmission, input string) (domain.SchedulePlanRun, bool, error) {
 	ledger := admission.Ledger
 	if !admission.Created {
 		return p.SyncRun(ledger), false, nil

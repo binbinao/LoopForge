@@ -351,11 +351,11 @@ function addNode(type,opts={}){
     return;
   }
   flowHistory.record();
-  const labels={agent:'新 Agent 节点',script:'脚本节点',approval:'人工门禁',sop:'LOOP 节点'};
+  const labels={agent:'新 Agent 节点',script:'脚本节点',approval:'人工门禁',sop:'LOOP 节点',assistant_task:'助手任务'};
   const firstSOP=type==='sop'?sopWorkflowChoices(state.workflow.id)[0]:null;
   const agentId=type==='agent'?(opts.agentId||workflowAgents()[0]?.id||''):'';
   const agent=agentId?workflowAgent(agentId):null;
-  const node={id:uid(type),name:firstSOP?.name||(opts.agentId&&agent?.name)||labels[type]||'新节点',type,agentId,sopWorkflowId:firstSOP?.id||'',scriptLanguage:type==='script'?'shell':'',script:type==='script'?"printf 'passed\\n'":'',executionScope:'run',artifactOutputs:firstSOP?sopDeclaredArtifacts(firstSOP):[],rejectTo:'',onFailure:'fail',retryStrategy:'targeted_fix',carryOver:['failed_checks','last_error','upstream_artifacts'],maxAttempts:1,maxReworks:3,position:at};
+  const node={id:uid(type),name:firstSOP?.name||(opts.agentId&&agent?.name)||labels[type]||'新节点',type,agentId,sopWorkflowId:firstSOP?.id||'',scriptLanguage:type==='script'?'shell':'',script:type==='script'?"printf 'passed\\n'":'',executionScope:'run',artifactOutputs:firstSOP?sopDeclaredArtifacts(firstSOP):[],rejectTo:'',onFailure:'fail',retryStrategy:'targeted_fix',carryOver:['failed_checks','last_error','upstream_artifacts'],maxAttempts:1,maxReworks:3,position:at,...(type==='assistant_task'?{prompt:'',model:'',sharedTaskId:'',sharedTaskVersion:0,workspaceMode:'',repositoryId:'',retryBackoffSeconds:0,timeoutMinutes:0}:{})};
   state.workflow.nodes.push(node);
   dirty();openNodeDrawer(node.id);
 }
@@ -470,12 +470,12 @@ function spreadCrowdedNodes(wf){
   return true;
 }
 
-const FLOW_NODE_TYPES={agent:{icon:'bot',label:'Agent 步骤'},script:{icon:'terminal',label:'脚本步骤'},sop:{icon:'layers',label:'子 LOOP'},preview:{icon:'eye',label:'预览构建'},approval:{icon:'shield',label:'人工门禁'}};
+const FLOW_NODE_TYPES={agent:{icon:'bot',label:'Agent 步骤'},script:{icon:'terminal',label:'脚本步骤'},sop:{icon:'layers',label:'子 LOOP'},preview:{icon:'eye',label:'预览构建'},approval:{icon:'shield',label:'人工门禁'},assistant_task:{icon:'sparkles',label:'助手任务'}};
 function flowNodeKind(n){return isPreviewBuildNode(n.id)?'preview':(FLOW_NODE_TYPES[n.type]?n.type:'approval')}
 function flowNodeTint(n){
   const kind=flowNodeKind(n);
   if(kind==='agent'&&n.agentId)return flowPalette.roleTint(n.agentId);
-  return {agent:'79 107 255',script:'139 92 246',sop:'14 165 233',preview:'217 119 6',approval:'16 163 127'}[kind];
+  return {agent:'79 107 255',script:'139 92 246',sop:'14 165 233',preview:'217 119 6',approval:'16 163 127',assistant_task:'219 39 119'}[kind];
 }
 function flowNodeEl(id){return document.querySelector(`#nodes .flow-node[data-id="${CSS.escape(id)}"]`)}
 // Keep in step with the engine's followsSOPExecutorDefault: an unpinned role, or a
@@ -529,6 +529,16 @@ function nodeMeta(n){
     const arts=(n.artifactOutputs||[]).map(a=>a.name).filter(Boolean);
     const tags=!n.sopWorkflowId?[{text:'未选择流程',warn:true}]:!wf?[{text:'流程不可用',warn:true}]:[{text:arts.length?`交给下一步：${arts.join('、')}`:'产物交给下一步'}];
     return {kind:'sop',subtitle:wf?.name||(n.sopWorkflowId?'流程不可用':'未选择流程'),tags};
+  }
+  if(n.type==='assistant_task'){
+    const prompt=String(n.prompt||'').trim();
+    const subtitle=n.sharedTaskId?`共享任务 v${n.sharedTaskVersion||'?'}`:(prompt?(prompt.length>28?`${prompt.slice(0,28)}…`:prompt):'助手任务');
+    const tags=[];
+    if(n.sharedTaskId)tags.push({text:n.sharedTaskVersion>0?`固定版本 v${n.sharedTaskVersion}`:'未指定版本',warn:!(n.sharedTaskVersion>0)});
+    else if(!prompt)tags.push({text:'未配置提示词',warn:true});
+    if(n.timeoutMinutes)tags.push({text:`超时 ${n.timeoutMinutes} 分钟`});
+    if(n.outputSchema)tags.push({text:'结构化输出'});
+    return {kind:'assistant_task',subtitle,tags};
   }
   return {kind:'approval',subtitle:'人工门禁',tags:[{text:approversDesignated(n.approvers)?`确认人：${approversText(n.approvers)}`:'等待人工确认'}]};
 }
@@ -972,6 +982,11 @@ function ensureNodeDefaults(n){
   n.onFailure=n.onFailure||(n.rejectTo?'reject':'fail');
   n.retryStrategy=n.retryStrategy||'targeted_fix';
   n.carryOver=n.carryOver||['failed_checks','last_error','upstream_artifacts'];
+  if(n.type==='assistant_task'){
+    if(n.prompt==null)n.prompt='';
+    if(!Number.isFinite(Number(n.timeoutMinutes)))n.timeoutMinutes=0;
+    if(!Number.isFinite(Number(n.maxAttempts)))n.maxAttempts=1;
+  }
 }
 function inferArtifactOutputMediaType(path, current){
   const p=String(path||'').trim().toLowerCase();
@@ -1483,6 +1498,58 @@ function flowRoutingPane(n){
   }).join('');
   return `<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">分支与汇合</span></div><div class="fd-sec-b"><div class="fd-field"><label>汇合规则</label><select class="select" data-p="joinRule"><option value="" ${!n.joinRule||n.joinRule==='all_success'?'selected':''}>全部上游成功</option><option value="none_failed_min_one_success" ${n.joinRule==='none_failed_min_one_success'?'selected':''}>至少一个成功，允许其他分支跳过</option></select>${warning}</div>${rows}${outgoing.length?`<div class="fd-field"><label>默认分支</label><select class="select" data-p="defaultTarget"><option value="">不设置</option>${options}</select><p class="prop-hint">默认分支应选择无条件连线；没有命中且未设置默认分支时节点失败。</p></div>`:''}${n.type==='script'?`<p class="prop-hint">${lfT('脚本通过环境变量 LOOPFORGE_ROUTE_FILE 指定的文件提交 JSON，例如 {"route":"small"}。','Scripts write routing JSON to the file in env var LOOPFORGE_ROUTE_FILE, e.g. {"route":"small"}.')}</p>`:''}</div></section>`;
 }
+function flowAssistantTaskPane(n){
+  const params=n.parameters&&Object.keys(n.parameters).length?JSON.stringify(n.parameters,null,2):'';
+  const schema=n.outputSchema&&Object.keys(n.outputSchema).length?JSON.stringify(n.outputSchema,null,2):'';
+  return `${flowFold('assistantTaskBase',lfT('助手任务','Assistant task'),n.sharedTaskId?`共享任务 · v${n.sharedTaskVersion||'?'}`:'直接提示词',`<div class="fd-field"><label for="atPrompt">${lfT('提示词','Prompt')}</label><textarea id="atPrompt" class="input" rows="5" data-atp="prompt" placeholder="描述这次助手任务要完成的事情">${escapeHTML(n.prompt||'')}</textarea><p class="prop-hint">直接填写提示词，或引用一个共享计划任务并固定版本。</p></div><div class="fd-row2"><div class="fd-field"><label for="atSharedTaskId">共享计划任务</label><input id="atSharedTaskId" class="input" list="atSharedTaskList" data-atp="sharedTaskId" value="${escapeHTML(n.sharedTaskId||'')}" placeholder="可选：共享任务 ID"><datalist id="atSharedTaskList"></datalist></div><div class="fd-field"><label for="atSharedTaskVersion">固定版本</label><input id="atSharedTaskVersion" class="input" type="number" min="1" step="1" data-atp="sharedTaskVersion" value="${Number(n.sharedTaskVersion)||0}"><p class="prop-hint">引用共享任务时必须指定已发布版本。</p></div></div>`,true)}${flowFold('assistantTaskIO',lfT('输入与输出','Input & output'),n.outputSchema?'已配置输出 Schema':'参数与结构化输出',`<div class="fd-field"><label for="atParams">输入参数（JSON）</label><textarea id="atParams" class="input" rows="4" spellcheck="false" data-atj="parameters" placeholder="{}">${escapeHTML(params)}</textarea><p class="prop-hint" data-atj-hint="parameters">共享任务声明的参数默认值，必须是 JSON 对象；直接填写提示词时不需要参数。</p></div><div class="fd-field"><label for="atSchema">输出 Schema（JSON）</label><textarea id="atSchema" class="input" rows="5" spellcheck="false" data-atj="outputSchema" placeholder='{"type":"object"}'>${escapeHTML(schema)}</textarea><p class="prop-hint" data-atj-hint="outputSchema">可选。填写 JSON Schema 后节点会返回结构化输出。</p></div>`,true)}${flowFold('assistantTaskRuntime',lfT('超时与重试','Timeout & retries'),`超时 ${Number(n.timeoutMinutes)||0} 分钟 · 最多 ${Number(n.maxAttempts)||1} 次`, `<div class="fd-row2"><div class="fd-field"><label for="atTimeout">超时（分钟）</label><input id="atTimeout" class="input" type="number" min="0" step="1" data-atp="timeoutMinutes" value="${Number(n.timeoutMinutes)||0}"><p class="prop-hint">0 表示使用系统默认超时。</p></div><div class="fd-field"><label for="atModel">模型（可选）</label><input id="atModel" class="input" data-atp="model" value="${escapeHTML(n.model||'')}" placeholder="留空使用默认模型"></div></div><div class="fd-row2"><div class="fd-field"><label for="atMaxAttempts">最大尝试次数</label><input id="atMaxAttempts" class="input" type="number" min="1" max="9" data-atp="maxAttempts" value="${Number(n.maxAttempts)||1}"></div><div class="fd-field"><label for="atBackoff">重试退避（秒）</label><input id="atBackoff" class="input" type="number" min="0" step="1" data-atp="retryBackoffSeconds" value="${Number(n.retryBackoffSeconds)||0}"></div></div><div class="fd-row2"><div class="fd-field"><label for="atWorkspaceMode">工作区模式</label><select id="atWorkspaceMode" class="select" data-atp="workspaceMode"><option value="" ${!n.workspaceMode?'selected':''}>默认</option><option value="platform" ${n.workspaceMode==='platform'?'selected':''}>平台工作区</option><option value="workspace" ${n.workspaceMode==='workspace'?'selected':''}>仓库工作区</option></select></div><div class="fd-field"><label for="atRepositoryId">代码仓库 ID</label><input id="atRepositoryId" class="input" data-atp="repositoryId" value="${escapeHTML(n.repositoryId||'')}" placeholder="仅仓库工作区可选"></div></div>`,false)}`;
+}
+function bindAssistantTaskProperties(host,n){
+  host.querySelectorAll('[data-atp]').forEach(el=>{
+    const key=el.dataset.atp;
+    el.oninput=()=>{
+      flowHistory.record({merge:`atp:${n.id}:${key}`});
+      if(el.type==='number'){
+        const value=Number(el.value);
+        n[key]=Number.isFinite(value)?value:0;
+      }else if(el.value===''&&['model','repositoryId','sharedTaskId','workspaceMode'].includes(key)){
+        delete n[key];
+      }else{
+        n[key]=el.value;
+      }
+      if(key==='workspaceMode'&&n.workspaceMode!=='workspace'&&n.repositoryId)delete n.repositoryId;
+      if(key==='sharedTaskId'){
+        if(n.sharedTaskId&&!(Number(n.sharedTaskVersion)>0))n.sharedTaskVersion=1;
+        if(!n.sharedTaskId)n.sharedTaskVersion=0;
+      }
+      dirty();renderCanvas();
+      if(key==='workspaceMode'||(key==='sharedTaskId'&&!el.value))renderProperties();
+    };
+  });
+  host.querySelectorAll('[data-atj]').forEach(el=>{
+    const key=el.dataset.atj,hint=host.querySelector(`[data-atj-hint="${key}"]`);
+    el.oninput=()=>{
+      const raw=el.value.trim();
+      const fallback=key==='parameters'?'共享任务声明的参数默认值，必须是 JSON 对象；直接填写提示词时不需要参数。':'可选。填写 JSON Schema 后节点会返回结构化输出。';
+      if(!raw){delete n[key];el.classList.remove('is-invalid');if(hint){hint.classList.remove('is-invalid');hint.textContent=fallback}dirty();return;}
+      try{
+        const value=JSON.parse(raw);
+        if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('必须是 JSON 对象');
+        flowHistory.record({merge:`atj:${n.id}:${key}`});
+        n[key]=value;el.classList.remove('is-invalid');if(hint){hint.classList.remove('is-invalid');hint.textContent=fallback}dirty();
+      }catch(err){
+        el.classList.add('is-invalid');if(hint){hint.classList.add('is-invalid');hint.textContent=`JSON 无效：${err.message}`}
+      }
+    };
+  });
+  const list=host.querySelector('#atSharedTaskList');
+  if(list&&!list.dataset.loaded&&typeof api==='function'){
+    list.dataset.loaded='1';
+    Promise.resolve().then(()=>api('/api/shared-schedule-tasks')).then(data=>{
+      const items=Array.isArray(data)?data:(data?.items||data?.tasks||[]);
+      list.innerHTML=items.map(t=>`<option value="${escapeHTML(t.id)}" label="${escapeHTML(t.name||t.title||t.id)}"></option>`).join('');
+    }).catch(()=>{});
+  }
+}
 function renderProperties(){
   const host=$('#properties');if(!host)return;
   const n=state.workflow?.nodes.find(node=>node.id===state.selectedNode);
@@ -1508,7 +1575,8 @@ function renderProperties(){
     // Folded after the failure section so name, role and on-failure stay in the first screen.
     const runnerPane=runnerProjectId&&['agent','script','command','sop'].includes(n.type)
       ?flowFold('runner',lfT('执行机器','Execution machine'),n.executionRunnerId?lfT('已指定','Set'):(n.type==='agent'?lfT('跟随角色或项目','Follows role or project'):lfT('跟随项目','Follows project')),`<div class="fd-field"><label for="flowExecutionRunner">${lfT('执行机器','Execution machine')}</label><select class="select" id="flowExecutionRunner" data-p="executionRunnerId" aria-describedby="flowExecutionRunnerHint"></select><p class="prop-hint" id="flowExecutionRunnerHint">${lfT('整条 LOOP（含子 LOOP）都在这台机器上运行；需求上指定的机器优先于这里。','The whole LOOP, including nested LOOPs, runs on this machine. A machine set on the requirement takes precedence.')}</p><p class="prop-hint" id="flowExecutionRunnerWarning" role="alert" style="color:var(--red)" hidden></p></div>`,!!n.executionRunnerId):'';
-    const main=`<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">主配置</span></div><div class="fd-sec-b">${n.type==='agent'?agentBindCard(n)+knowledgeBtn:''}${sopSelect}${scriptPane}${approvalPane}${nodePromptPane}${scriptArtifacts}</div></section>`;
+    const assistantTaskPane=n.type==='assistant_task'?flowAssistantTaskPane(n):'';
+    const main=`<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">主配置</span></div><div class="fd-sec-b">${n.type==='agent'?agentBindCard(n)+knowledgeBtn:''}${sopSelect}${scriptPane}${approvalPane}${nodePromptPane}${scriptArtifacts}${assistantTaskPane}</div></section>`;
     const gates=n.type==='agent'?flowFold('gates','校验顺序',`${effectiveNodeArtifacts(n,workflowAgent(n.agentId)).length} 产物 · ${roleGates(workflowAgent(n.agentId)).length} 门禁`,nodeGatePane(n),false):'';
     const wantReject=state.flowWantReject??(n.onFailure==='reject');
     const stale=n.rejectTo&&!flowRejectTargetOK(n.id,n.rejectTo)?state.workflow.nodes.find(x=>x.id===n.rejectTo):null;
@@ -1518,6 +1586,7 @@ function renderProperties(){
     const adv=flowFold('adv','高级','重试 · 返工 · 统计',`<div class="fd-row2"><div class="fd-field"><label>单轮最多试几次</label><input class="input" type="number" min="1" max="9" data-p="maxAttempts" value="${n.maxAttempts||1}"></div><div class="fd-field"><label>最多返工几轮</label><input class="input" type="number" min="1" max="20" data-p="maxReworks" value="${n.maxReworks||3}"></div></div><div class="fd-field"><label>返工策略</label><select class="select" data-p="retryStrategy"><option value="targeted_fix" ${n.retryStrategy!=='full_redo'?'selected':''}>只修失败项</option><option value="full_redo" ${n.retryStrategy==='full_redo'?'selected':''}>整步重做</option></select></div>${n.type==='script'?`<label class="fd-check"><input type="checkbox" data-p="runOnWorkspaceRebuild" ${n.runOnWorkspaceRebuild?'checked':''}><span>工作区重建时先执行（脚本需可重复执行）</span></label>`:''}${metric}`,false);
     host.innerHTML=`${flowDrawerHead(n,kind,FLOW_NODE_TYPES[kind].label)}<div class="fd-db">${main}${gates}${fail}${runnerPane}${nodeMentionsPane(n)}${flowRoutingPane(n)}${adv}</div><div class="fd-df"><span class="fd-df-hint"><kbd>F2</kbd> 重命名 · <kbd>⌘D</kbd> 复制 · <kbd>Del</kbd> 删除 · <kbd>⌘Z</kbd> 撤销</span></div>`;
     bindNodeProperties(host,n);
+    if(n.type==='assistant_task')bindAssistantTaskProperties(host,n);
     bindNodeMentions(host,n);
     if(n.type==='approval')bindFlowApproverPane(host,n);
     const inherited=n.type==='agent'?lfT('跟随角色或项目执行设置','Follow role or project execution settings'):lfT('跟随项目执行设置','Follow project execution settings');

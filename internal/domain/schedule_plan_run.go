@@ -139,6 +139,13 @@ func ManualSchedulePlanRunTriggerKey(idempotencyKey string) string {
 	return "manual:" + strings.TrimSpace(idempotencyKey)
 }
 
+// RetrySchedulePlanRunTriggerKey scopes an idempotency key to one source
+// ledger so repeated retries of the same failed run return the same new run
+// while retries of different runs never collide.
+func RetrySchedulePlanRunTriggerKey(sourceID, idempotencyKey string) string {
+	return "retry:" + strings.TrimSpace(sourceID) + ":" + strings.TrimSpace(idempotencyKey)
+}
+
 // ResolveSchedulePlanRunParameters merges declared defaults with trigger
 // overrides and validates required/type rules. Secret parameters never
 // receive plaintext values: only canonical ${secret:NAME} references are

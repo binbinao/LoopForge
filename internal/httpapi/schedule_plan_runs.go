@@ -59,6 +59,8 @@ func writeSchedulePlanRunError(c *gin.Context, err error) {
 		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusConflict, "plan_archived", "计划已归档"))
 	case errors.Is(err, repo.ErrSchedulePlanRunNotFound):
 		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusNotFound, "plan_run_not_found", "计划运行不存在"))
+	case errors.Is(err, repo.ErrSchedulePlanRunNotRetryable):
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusConflict, "plan_run_not_retryable", "仅失败的运行可以重跑"))
 	case errors.Is(err, repo.ErrSchedulePlanRunLeaseLost):
 		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusConflict, "plan_run_lease_lost", "计划运行租约已失效"))
 	default:
@@ -372,6 +374,82 @@ func (h *schedulePlansHandlers) cancelSchedulePlanRun(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, sanitizeSchedulePlanRunForResponse(updated))
+}
+
+func (h *schedulePlansHandlers) retrySchedulePlanRun(c *gin.Context) {
+	if c.Request.Method != http.MethodPost {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法"))
+		return
+	}
+	ledger, ok := h.fetchSchedulePlanRun(c, c.Param("id"), true)
+	if !ok {
+		return
+	}
+	h.retrySchedulePlanRunLedger(c, ledger)
+}
+
+func (h *schedulePlansHandlers) retrySchedulePlanRunScoped(c *gin.Context) {
+	if c.Request.Method != http.MethodPost {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法"))
+		return
+	}
+	planID := strings.TrimSpace(c.Param("id"))
+	ledger, ok := h.fetchSchedulePlanRun(c, c.Param("runId"), true)
+	if !ok {
+		return
+	}
+	if ledger.PlanID != planID {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusNotFound, "plan_run_not_found", "计划运行不存在"))
+		return
+	}
+	h.retrySchedulePlanRunLedger(c, ledger)
+}
+
+func (h *schedulePlansHandlers) retrySchedulePlanRunLedger(c *gin.Context, ledger domain.SchedulePlanRun) {
+	raw, apiErr := readSchedulePlanBody(c)
+	if apiErr != nil {
+		writeSchedulePlanAPIError(c, apiErr)
+		return
+	}
+	payload, apiErr := decodeSchedulePlanTriggerPayload(raw)
+	if apiErr != nil {
+		writeSchedulePlanAPIError(c, apiErr)
+		return
+	}
+	key := strings.TrimSpace(payload.IdempotencyKey)
+	if key == "" {
+		key = strings.TrimSpace(payload.RequestID)
+	}
+	if key == "" {
+		key = strings.TrimSpace(payload.RequestKey)
+	}
+	if key == "" {
+		key = strings.TrimSpace(payload.ClientRequestID)
+	}
+	if key == "" {
+		key = strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+	}
+	if key == "" {
+		key = strings.TrimSpace(c.GetHeader("X-Idempotency-Key"))
+	}
+	if len(key) > domain.MaxSchedulePlanRunIdempotencyKeyLength {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusBadRequest, "invalid_idempotency_key", "幂等键过长"))
+		return
+	}
+	if h.planRuns == nil {
+		writeSchedulePlanAPIError(c, newSchedulePlanAPIError(http.StatusServiceUnavailable, "scheduler_unavailable", "计划调度器不可用"))
+		return
+	}
+	created, isNew, err := h.planRuns.RetryFailed(c.Request.Context(), ledger.ID, key, schedulePlanActorID(h, c), payload.Input)
+	if err != nil {
+		writeSchedulePlanRunError(c, err)
+		return
+	}
+	status := http.StatusOK
+	if isNew {
+		status = http.StatusCreated
+	}
+	c.JSON(status, sanitizeSchedulePlanRunForResponse(created))
 }
 
 func (h *schedulePlansHandlers) cancelSchedulePlanRunScoped(c *gin.Context) {

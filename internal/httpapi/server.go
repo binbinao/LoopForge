@@ -747,10 +747,12 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/schedule-plans/:id/trigger", api.schedulePlans.triggerSchedulePlan)
 	g.GET("/api/schedule-plans/:id/runs/:runId", api.schedulePlans.schedulePlanRunScoped)
 	g.POST("/api/schedule-plans/:id/runs/:runId/cancel", api.schedulePlans.cancelSchedulePlanRunScoped)
+	g.POST("/api/schedule-plans/:id/runs/:runId/retry", api.schedulePlans.retrySchedulePlanRunScoped)
 	g.GET("/api/schedule-plan-runs/:id", api.schedulePlans.schedulePlanRun)
 	g.GET("/api/schedule-plan-runs/:id/events", api.schedulePlans.schedulePlanRunEvents)
 	g.GET("/api/schedule-plan-runs/:id/metrics", api.schedulePlans.schedulePlanRunMetrics)
 	g.POST("/api/schedule-plan-runs/:id/cancel", api.schedulePlans.cancelSchedulePlanRun)
+	g.POST("/api/schedule-plan-runs/:id/retry", api.schedulePlans.retrySchedulePlanRun)
 
 	// --- runner management plane ---
 	g.GET("/api/runners", api.runners.runners)

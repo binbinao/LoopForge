@@ -17,8 +17,9 @@ import (
 )
 
 var (
-	ErrSchedulePlanRunNotFound  = errors.New("schedule plan run not found")
-	ErrSchedulePlanRunLeaseLost = errors.New("schedule plan run lease lost")
+	ErrSchedulePlanRunNotFound    = errors.New("schedule plan run not found")
+	ErrSchedulePlanRunLeaseLost   = errors.New("schedule plan run lease lost")
+	ErrSchedulePlanRunNotRetryable = errors.New("schedule plan run is not retryable")
 )
 
 func newSchedulePlanRunID() string {
@@ -459,6 +460,85 @@ func (r *SchedulePlansRepo) AdmitManualSchedulePlanRun(planID, idempotencyKey st
 		return SchedulePlanRunAdmission{}, err
 	}
 	return out, nil
+}
+
+// AdmitRetrySchedulePlanRun records a new manual plan run cloned from a
+// failed ledger's frozen snapshot. The source terminal ledger is left
+// untouched; repeating the same idempotency key returns the same new ledger.
+func (r *SchedulePlansRepo) AdmitRetrySchedulePlanRun(sourceID, idempotencyKey string, requestedByUserID int64, leaseOwner string, leaseTTL time.Duration, now time.Time) (SchedulePlanRunAdmission, error) {
+	now = now.UTC()
+	sourceID = strings.TrimSpace(sourceID)
+	idempotencyKey = strings.TrimSpace(idempotencyKey)
+	if len(idempotencyKey) > domain.MaxSchedulePlanRunIdempotencyKeyLength {
+		return SchedulePlanRunAdmission{}, fmt.Errorf("idempotency key is too long")
+	}
+	if idempotencyKey == "" {
+		idempotencyKey = newSchedulePlanRunRequestID()
+	}
+	var out SchedulePlanRunAdmission
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var sourceRow schedulePlanRunRow
+		if err := r.locking(tx).Where("id = ?", sourceID).First(&sourceRow).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSchedulePlanRunNotFound
+			}
+			return err
+		}
+		source, err := schedulePlanRunRowFromPayload(sourceRow)
+		if err != nil {
+			return err
+		}
+		if source.Status != domain.SchedulePlanRunStatusFailed {
+			return ErrSchedulePlanRunNotRetryable
+		}
+		triggerKey := domain.RetrySchedulePlanRunTriggerKey(source.ID, idempotencyKey)
+		if existing, found, err := r.schedulePlanRunByTriggerTx(tx, source.PlanID, triggerKey); err != nil {
+			return err
+		} else if found {
+			out = SchedulePlanRunAdmission{Ledger: existing}
+			return nil
+		}
+		snapshot := cloneSchedulePlanSnapshot(source.PlanSnapshot)
+		snapshot.ID = source.PlanID
+		if snapshot.ProjectID == "" {
+			snapshot.ProjectID = source.ProjectID
+		}
+		runAs := source.RunAsUserID
+		if runAs <= 0 {
+			runAs = snapshot.OwnerUserID
+		}
+		ledger := domain.SchedulePlanRun{
+			ID: newSchedulePlanRunID(), PlanID: source.PlanID, ProjectID: source.ProjectID,
+			PlanRevision: source.PlanRevision, WorkflowID: source.WorkflowID, PlanSnapshot: snapshot,
+			TriggerOrigin: domain.SchedulePlanTriggerOriginManual, TriggerKey: triggerKey,
+			IdempotencyKey: idempotencyKey, Parameters: cloneStringMap(source.Parameters),
+			RequestedByUserID: requestedByUserID, RunAsUserID: runAs,
+			PlanName: source.PlanName, Notifications: append([]domain.NotificationBinding(nil), source.Notifications...),
+			TraceID:   domain.NewTraceID(),
+			CreatedAt: now, UpdatedAt: now, Revision: 1,
+		}
+		admitted, inserted, cancelled, err := r.admitSchedulePlanRunTx(tx, snapshot, ledger, now, leaseOwner, leaseTTL)
+		if err != nil {
+			return err
+		}
+		out = SchedulePlanRunAdmission{Ledger: admitted, Created: inserted, Cancelled: cancelled}
+		return nil
+	})
+	if err != nil {
+		return SchedulePlanRunAdmission{}, err
+	}
+	return out, nil
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 // RenewSchedulePlanRunLease extends the materialization lease owned by

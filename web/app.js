@@ -1147,6 +1147,12 @@ async function boot(){
       else if(state.selectedRun)showRunList();
       return;
     }
+    if(name==='schedulePlans'){
+      const timelineRun=schedulePlanTimelineRouteId();
+      if(timelineRun&&typeof openSchedulePlanTimelineByRunId==='function')void openSchedulePlanTimelineByRunId(timelineRun,{fromRoute:true});
+      else if(typeof closeSchedulePlanTimelineForRoute==='function')closeSchedulePlanTimelineForRoute();
+      return;
+    }
     if(name==='flow')await applyFlowRoute();
     if(name==='evolution'&&typeof evoApplyRoute==='function')evoApplyRoute();
     if(name==='agents')applyAgentRoute();
@@ -2222,6 +2228,9 @@ function routePart(index){
 function runRouteId(){
   return routePart(0)==='runs'?routePart(1):'';
 }
+function schedulePlanTimelineRouteId(){
+  return routePart(0)==='schedulePlans'&&routePart(1)==='runs'?routePart(2):'';
+}
 function collaborationRouteId(){return routePart(0)==='collaboration'?routePart(1):''}
 function flowRouteId(){
   return routePart(0)==='flow'?routePart(1):'';
@@ -2544,6 +2553,7 @@ function switchView(name){
       }
     }
   }
+  if(name!=='schedulePlans'&&previous==='schedulePlans'&&typeof spForceCloseSchedulePlanTimeline==='function')spForceCloseSchedulePlanTimeline({restoreRoute:false});
   if(name==='runs'){
     const linkedRun=runRouteId();
     const hashAlreadyRuns=(location.hash||'').replace(/^#\/?/,'').split(/[/?]/)[0]==='runs';
@@ -2556,7 +2566,12 @@ function switchView(name){
   if(name==='issues'){refreshIssues();renderSync();const issueId=new URL(location.href).searchParams.get('issueId');if(issueId)openIssueDetail(issueId)}
 
   if(name==='aiSchedules'){renderScheduleJobs();refreshAISchedules()}
-  if(name==='schedulePlans'&&typeof openSchedulePlansView==='function')openSchedulePlansView();
+  if(name==='schedulePlans'&&typeof openSchedulePlansView==='function'){
+    openSchedulePlansView();
+    const timelineRun=schedulePlanTimelineRouteId();
+    if(timelineRun&&typeof openSchedulePlanTimelineByRunId==='function')void openSchedulePlanTimelineByRunId(timelineRun,{fromRoute:true});
+    else if(typeof closeSchedulePlanTimelineForRoute==='function')closeSchedulePlanTimelineForRoute();
+  }
   if(name==='bots')loadBots();
   if(name==='assistant')loadAssistantSettings();
   if(name==='evolution'&&typeof renderEvolutionView==='function')renderEvolutionView();
