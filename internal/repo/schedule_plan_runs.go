@@ -1,0 +1,612 @@
+package repo
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"agentflow/internal/domain"
+
+	"gorm.io/gorm"
+)
+
+var (
+	ErrSchedulePlanRunNotFound  = errors.New("schedule plan run not found")
+	ErrSchedulePlanRunLeaseLost = errors.New("schedule plan run lease lost")
+)
+
+func newSchedulePlanRunID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("spr-%d", time.Now().UTC().UnixNano())
+	}
+	return "spr-" + hex.EncodeToString(b[:])
+}
+
+func newSchedulePlanRunRequestID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("req-%d", time.Now().UTC().UnixNano())
+	}
+	return "req-" + hex.EncodeToString(b[:])
+}
+
+func cloneSchedulePlanSnapshot(p domain.SchedulePlan) domain.SchedulePlan {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return p
+	}
+	var out domain.SchedulePlan
+	if json.Unmarshal(raw, &out) != nil {
+		return p
+	}
+	return out
+}
+
+func schedulePlanRunRowValues(v domain.SchedulePlanRun) map[string]any {
+	return map[string]any{
+		"id": v.ID, "plan_id": v.PlanID, "trigger_key": v.TriggerKey,
+		"status": v.Status, "run_id": v.RunID,
+		"lease_owner": v.LeaseOwner, "lease_until": v.LeaseUntil,
+		"attempts": v.Attempts, "revision": v.Revision,
+		"payload": mustJSON(v), "created_at": timePtr(v.CreatedAt), "updated_at": timePtr(v.UpdatedAt),
+	}
+}
+
+func schedulePlanRunRowFromPayload(row schedulePlanRunRow) (domain.SchedulePlanRun, error) {
+	var out domain.SchedulePlanRun
+	if err := json.Unmarshal(row.Payload, &out); err != nil {
+		return domain.SchedulePlanRun{}, err
+	}
+	return out, nil
+}
+
+func (r *SchedulePlansRepo) schedulePlanRunByTriggerTx(tx *gorm.DB, planID, triggerKey string) (domain.SchedulePlanRun, bool, error) {
+	var row schedulePlanRunRow
+	err := tx.Table("schedule_plan_runs").Where("plan_id = ? AND trigger_key = ?", planID, triggerKey).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.SchedulePlanRun{}, false, nil
+	}
+	if err != nil {
+		return domain.SchedulePlanRun{}, false, err
+	}
+	out, err := schedulePlanRunRowFromPayload(row)
+	if err != nil {
+		return domain.SchedulePlanRun{}, false, err
+	}
+	return out, true, nil
+}
+
+func (r *SchedulePlansRepo) turnSchedulePlanRunTerminalTx(tx *gorm.DB, id, status, errMsg string, finishedAt, now time.Time) (domain.SchedulePlanRun, error) {
+	var row schedulePlanRunRow
+	if err := r.locking(tx).Where("id = ?", id).First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return domain.SchedulePlanRun{}, ErrSchedulePlanRunNotFound
+		}
+		return domain.SchedulePlanRun{}, err
+	}
+	current, err := schedulePlanRunRowFromPayload(row)
+	if err != nil {
+		return domain.SchedulePlanRun{}, err
+	}
+	if current.Terminal() {
+		return current, nil
+	}
+	current.Status = status
+	if errMsg != "" {
+		current.Error = errMsg
+	}
+	finished := finishedAt.UTC()
+	current.FinishedAt = &finished
+	current.LeaseOwner = ""
+	current.LeaseUntil = nil
+	current.UpdatedAt = now.UTC()
+	current.Revision++
+	if err := upsert(tx, "schedule_plan_runs", schedulePlanRunRowValues(current)); err != nil {
+		return domain.SchedulePlanRun{}, err
+	}
+	return current, nil
+}
+
+// SchedulePlanRunsForPlan returns the plan's ledger rows newest first.
+func (r *SchedulePlansRepo) SchedulePlanRunsForPlan(planID string, limit, offset int) ([]domain.SchedulePlanRun, int, error) {
+	return r.SchedulePlanRunsForPlanStatus(planID, "", limit, offset)
+}
+
+func (r *SchedulePlansRepo) SchedulePlanRunsForPlanStatus(planID, status string, limit, offset int) ([]domain.SchedulePlanRun, int, error) {
+	planID = strings.TrimSpace(planID)
+	status = strings.TrimSpace(status)
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	query := r.DB.Table("schedule_plan_runs").Where("plan_id = ?", planID)
+	if status != "" {
+		query = query.Where("status = ?", status)
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var rows []schedulePlanRunRow
+	if err := query.Order("created_at DESC, id DESC").Limit(limit).Offset(offset).Find(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	out := make([]domain.SchedulePlanRun, 0, len(rows))
+	for _, row := range rows {
+		item, err := schedulePlanRunRowFromPayload(row)
+		if err != nil {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out, int(total), nil
+}
+
+func (r *SchedulePlansRepo) SchedulePlanRun(id string) (domain.SchedulePlanRun, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return domain.SchedulePlanRun{}, false
+	}
+	var row schedulePlanRunRow
+	if err := r.DB.Table("schedule_plan_runs").Where("id = ?", id).Take(&row).Error; err != nil {
+		return domain.SchedulePlanRun{}, false
+	}
+	out, err := schedulePlanRunRowFromPayload(row)
+	if err != nil {
+		return domain.SchedulePlanRun{}, false
+	}
+	return out, true
+}
+
+func (r *SchedulePlansRepo) SchedulePlanRunByRunID(runID string) (domain.SchedulePlanRun, bool) {
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return domain.SchedulePlanRun{}, false
+	}
+	var row schedulePlanRunRow
+	if err := r.DB.Table("schedule_plan_runs").Where("run_id = ?", runID).Take(&row).Error; err != nil {
+		return domain.SchedulePlanRun{}, false
+	}
+	out, err := schedulePlanRunRowFromPayload(row)
+	if err != nil {
+		return domain.SchedulePlanRun{}, false
+	}
+	return out, true
+}
+
+// ClaimDueSchedulePlanRuns atomically advances every due plan and writes its
+// trigger ledger row in one transaction per plan. Concurrent schedulers
+// compete on the plan row lock plus the unique (plan_id, trigger_key) index.
+func (r *SchedulePlansRepo) ClaimDueSchedulePlanRuns(now time.Time, leaseOwner string, leaseTTL, grace time.Duration) ([]domain.SchedulePlanRun, error) {
+	now = now.UTC()
+	var rows []schedulePlanRow
+	if err := r.DB.Where("enabled = ? AND archived = ?", boolFlag(true), boolFlag(false)).Order("id ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.SchedulePlanRun, 0)
+	for _, row := range rows {
+		var p domain.SchedulePlan
+		if err := json.Unmarshal(row.Payload, &p); err != nil {
+			continue
+		}
+		if !p.Enabled || p.ArchivedAt != nil || p.NextRunAt == nil || p.NextRunAt.After(now) {
+			continue
+		}
+		ledger, ok, err := r.claimDueSchedulePlan(p.ID, now, leaseOwner, leaseTTL, grace)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, ledger)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].ScheduledFor != nil && out[j].ScheduledFor != nil && !out[i].ScheduledFor.Equal(*out[j].ScheduledFor) {
+			return out[i].ScheduledFor.Before(*out[j].ScheduledFor)
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+func (r *SchedulePlansRepo) claimDueSchedulePlan(planID string, now time.Time, leaseOwner string, leaseTTL, grace time.Duration) (domain.SchedulePlanRun, bool, error) {
+	var out domain.SchedulePlanRun
+	created := false
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var row schedulePlanRow
+		if err := r.locking(tx).Where("id = ?", planID).First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		var p domain.SchedulePlan
+		if err := json.Unmarshal(row.Payload, &p); err != nil {
+			return err
+		}
+		if !p.Enabled || p.ArchivedAt != nil || p.NextRunAt == nil || p.NextRunAt.After(now) {
+			return nil
+		}
+		due := p.NextRunAt.UTC()
+		snapshot := cloneSchedulePlanSnapshot(p)
+		nextAt, hasNext := domain.NextSchedulePlanRunAt(p, now)
+		if hasNext {
+			next := nextAt.UTC()
+			p.NextRunAt = &next
+		} else {
+			p.NextRunAt = nil
+		}
+		p.UpdatedAt = now
+
+		triggerKey := domain.TimerSchedulePlanRunTriggerKey(due)
+		if existing, found, err := r.schedulePlanRunByTriggerTx(tx, p.ID, triggerKey); err != nil {
+			return err
+		} else if found {
+			out = existing
+			return upsert(tx, "schedule_plans", schedulePlanRowValues(p))
+		}
+
+		runAs := p.RunAsUserID
+		if runAs <= 0 {
+			runAs = p.OwnerUserID
+		}
+		ledger := domain.SchedulePlanRun{
+			ID: newSchedulePlanRunID(), PlanID: p.ID, ProjectID: p.ProjectID,
+			PlanRevision: p.Revision, WorkflowID: p.WorkflowID, PlanSnapshot: snapshot,
+			TriggerOrigin: domain.SchedulePlanTriggerOriginTimer, TriggerKey: triggerKey,
+			ScheduledFor: &due, RunAsUserID: runAs,
+			CreatedAt: now, UpdatedAt: now, Revision: 1,
+		}
+		params, err := domain.ResolveSchedulePlanRunParameters(snapshot, nil)
+		if err != nil {
+			return err
+		}
+		ledger.Parameters = params
+		if now.Sub(due) > grace {
+			finished := now
+			ledger.Status = domain.SchedulePlanRunStatusSkipped
+			ledger.SkipReason = domain.SchedulePlanRunSkipMissedGrace
+			ledger.FinishedAt = &finished
+		} else {
+			ledger.Status = domain.SchedulePlanRunStatusPending
+			ledger.LeaseOwner = leaseOwner
+			until := now.Add(leaseTTL)
+			ledger.LeaseUntil = &until
+			ledger.Attempts = 1
+		}
+		if err := tx.Table("schedule_plan_runs").Create(schedulePlanRunRowValues(ledger)).Error; err != nil {
+			return err
+		}
+		if err := upsert(tx, "schedule_plans", schedulePlanRowValues(p)); err != nil {
+			return err
+		}
+		out = ledger
+		created = true
+		return nil
+	})
+	if err != nil {
+		return domain.SchedulePlanRun{}, false, err
+	}
+	return out, created, nil
+}
+
+// ClaimPendingSchedulePlanRuns leases pending ledger rows whose materializer
+// lease is unset or expired. This is the crash/restart recovery path.
+func (r *SchedulePlansRepo) ClaimPendingSchedulePlanRuns(now time.Time, leaseOwner string, leaseTTL time.Duration) ([]domain.SchedulePlanRun, error) {
+	now = now.UTC()
+	var rows []schedulePlanRunRow
+	if err := r.DB.Table("schedule_plan_runs").Where("status = ?", domain.SchedulePlanRunStatusPending).
+		Order("created_at ASC, id ASC").Limit(100).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.SchedulePlanRun, 0)
+	for _, row := range rows {
+		ledger, claimed, err := r.claimPendingSchedulePlanRun(row.ID, now, leaseOwner, leaseTTL)
+		if err != nil {
+			return nil, err
+		}
+		if claimed {
+			out = append(out, ledger)
+		}
+	}
+	return out, nil
+}
+
+func (r *SchedulePlansRepo) claimPendingSchedulePlanRun(id string, now time.Time, leaseOwner string, leaseTTL time.Duration) (domain.SchedulePlanRun, bool, error) {
+	var out domain.SchedulePlanRun
+	claimed := false
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var row schedulePlanRunRow
+		if err := r.locking(tx).Where("id = ?", id).First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		current, err := schedulePlanRunRowFromPayload(row)
+		if err != nil {
+			return err
+		}
+		if current.Status != domain.SchedulePlanRunStatusPending {
+			return nil
+		}
+		if current.LeaseOwner != "" && current.LeaseUntil != nil && current.LeaseUntil.After(now) {
+			return nil
+		}
+		until := now.Add(leaseTTL)
+		current.LeaseOwner = leaseOwner
+		current.LeaseUntil = &until
+		current.Attempts++
+		current.UpdatedAt = now
+		current.Revision++
+		if err := upsert(tx, "schedule_plan_runs", schedulePlanRunRowValues(current)); err != nil {
+			return err
+		}
+		out = current
+		claimed = true
+		return nil
+	})
+	if err != nil {
+		return domain.SchedulePlanRun{}, false, err
+	}
+	return out, claimed, nil
+}
+
+// CreateManualSchedulePlanRun records a manual trigger for the current plan
+// snapshot. Repeated calls with the same idempotency key return the original
+// ledger row without creating a second trigger.
+func (r *SchedulePlansRepo) CreateManualSchedulePlanRun(planID, idempotencyKey string, parameters map[string]string, requestedByUserID int64, leaseOwner string, leaseTTL time.Duration, now time.Time) (domain.SchedulePlanRun, bool, error) {
+	now = now.UTC()
+	planID = strings.TrimSpace(planID)
+	idempotencyKey = strings.TrimSpace(idempotencyKey)
+	if len(idempotencyKey) > domain.MaxSchedulePlanRunIdempotencyKeyLength {
+		return domain.SchedulePlanRun{}, false, fmt.Errorf("idempotency key is too long")
+	}
+	if idempotencyKey == "" {
+		idempotencyKey = newSchedulePlanRunRequestID()
+	}
+	var out domain.SchedulePlanRun
+	created := false
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var row schedulePlanRow
+		if err := r.locking(tx).Where("id = ?", planID).First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSchedulePlanNotFound
+			}
+			return err
+		}
+		var p domain.SchedulePlan
+		if err := json.Unmarshal(row.Payload, &p); err != nil {
+			return err
+		}
+		triggerKey := domain.ManualSchedulePlanRunTriggerKey(idempotencyKey)
+		if existing, found, err := r.schedulePlanRunByTriggerTx(tx, p.ID, triggerKey); err != nil {
+			return err
+		} else if found {
+			out = existing
+			return nil
+		}
+		if p.ArchivedAt != nil {
+			return ErrSchedulePlanArchived
+		}
+		resolved, err := domain.ResolveSchedulePlanRunParameters(p, parameters)
+		if err != nil {
+			return err
+		}
+		runAs := p.RunAsUserID
+		if runAs <= 0 {
+			runAs = p.OwnerUserID
+		}
+		ledger := domain.SchedulePlanRun{
+			ID: newSchedulePlanRunID(), PlanID: p.ID, ProjectID: p.ProjectID,
+			PlanRevision: p.Revision, WorkflowID: p.WorkflowID, PlanSnapshot: cloneSchedulePlanSnapshot(p),
+			TriggerOrigin: domain.SchedulePlanTriggerOriginManual, TriggerKey: triggerKey,
+			IdempotencyKey: idempotencyKey, Parameters: resolved,
+			RequestedByUserID: requestedByUserID, RunAsUserID: runAs,
+			Status:     domain.SchedulePlanRunStatusPending,
+			LeaseOwner: leaseOwner, Attempts: 1,
+			CreatedAt: now, UpdatedAt: now, Revision: 1,
+		}
+		until := now.Add(leaseTTL)
+		ledger.LeaseUntil = &until
+		if err := tx.Table("schedule_plan_runs").Create(schedulePlanRunRowValues(ledger)).Error; err != nil {
+			return err
+		}
+		out = ledger
+		created = true
+		return nil
+	})
+	if err != nil {
+		return domain.SchedulePlanRun{}, false, err
+	}
+	return out, created, nil
+}
+
+// RenewSchedulePlanRunLease extends the materialization lease owned by
+// leaseOwner. A lost ownership, cleared lease or expiry returns
+// ErrSchedulePlanRunLeaseLost so the caller stops heartbeating and lets
+// recovery claim the row.
+func (r *SchedulePlansRepo) RenewSchedulePlanRunLease(id, leaseOwner string, now time.Time, leaseTTL time.Duration) (domain.SchedulePlanRun, error) {
+	now = now.UTC()
+	if leaseTTL <= 0 {
+		return domain.SchedulePlanRun{}, fmt.Errorf("lease ttl must be positive")
+	}
+	var out domain.SchedulePlanRun
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var row schedulePlanRunRow
+		if err := r.locking(tx).Where("id = ?", id).First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSchedulePlanRunNotFound
+			}
+			return err
+		}
+		current, err := schedulePlanRunRowFromPayload(row)
+		if err != nil {
+			return err
+		}
+		if current.Terminal() || current.Status != domain.SchedulePlanRunStatusPending ||
+			current.LeaseOwner != leaseOwner || current.LeaseUntil == nil || !current.LeaseUntil.After(now) {
+			return ErrSchedulePlanRunLeaseLost
+		}
+		until := now.Add(leaseTTL)
+		current.LeaseUntil = &until
+		current.UpdatedAt = now
+		if err := upsert(tx, "schedule_plan_runs", schedulePlanRunRowValues(current)); err != nil {
+			return err
+		}
+		out = current
+		return nil
+	})
+	return out, err
+}
+
+// CompleteSchedulePlanRunMaterialized links the created run to the ledger and
+// moves it from pending to running. A lost or expired lease returns
+// ErrSchedulePlanRunLeaseLost and leaves the row for recovery.
+func (r *SchedulePlansRepo) CompleteSchedulePlanRunMaterialized(id, runID, leaseOwner string, now time.Time) (domain.SchedulePlanRun, error) {
+	now = now.UTC()
+	var out domain.SchedulePlanRun
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var row schedulePlanRunRow
+		if err := r.locking(tx).Where("id = ?", id).First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSchedulePlanRunNotFound
+			}
+			return err
+		}
+		current, err := schedulePlanRunRowFromPayload(row)
+		if err != nil {
+			return err
+		}
+		if current.Terminal() {
+			out = current
+			return nil
+		}
+		if current.Status == domain.SchedulePlanRunStatusRunning && current.RunID == runID {
+			out = current
+			return nil
+		}
+		if current.LeaseOwner != leaseOwner || current.LeaseUntil == nil || !current.LeaseUntil.After(now) {
+			return ErrSchedulePlanRunLeaseLost
+		}
+		current.RunID = runID
+		current.Status = domain.SchedulePlanRunStatusRunning
+		if current.StartedAt == nil {
+			started := now
+			current.StartedAt = &started
+		}
+		current.LeaseOwner = ""
+		current.LeaseUntil = nil
+		current.UpdatedAt = now
+		current.Revision++
+		if err := upsert(tx, "schedule_plan_runs", schedulePlanRunRowValues(current)); err != nil {
+			return err
+		}
+		out = current
+		return nil
+	})
+	return out, err
+}
+
+// FailSchedulePlanRunMaterialization records a launch failure when the caller
+// still owns the materializer lease.
+func (r *SchedulePlansRepo) FailSchedulePlanRunMaterialization(id, leaseOwner, errMsg string, now time.Time) (domain.SchedulePlanRun, error) {
+	now = now.UTC()
+	var out domain.SchedulePlanRun
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var row schedulePlanRunRow
+		if err := r.locking(tx).Where("id = ?", id).First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSchedulePlanRunNotFound
+			}
+			return err
+		}
+		current, err := schedulePlanRunRowFromPayload(row)
+		if err != nil {
+			return err
+		}
+		if current.Terminal() {
+			out = current
+			return nil
+		}
+		if current.LeaseOwner != leaseOwner || current.LeaseUntil == nil || !current.LeaseUntil.After(now) {
+			return ErrSchedulePlanRunLeaseLost
+		}
+		current.Status = domain.SchedulePlanRunStatusFailed
+		current.Error = errMsg
+		finished := now
+		current.FinishedAt = &finished
+		current.LeaseOwner = ""
+		current.LeaseUntil = nil
+		current.UpdatedAt = now
+		current.Revision++
+		if err := upsert(tx, "schedule_plan_runs", schedulePlanRunRowValues(current)); err != nil {
+			return err
+		}
+		out = current
+		return nil
+	})
+	return out, err
+}
+
+// FinishSchedulePlanRunFromRun mirrors a terminal run state onto its ledger
+// row. Terminal ledger records are never rewritten.
+func (r *SchedulePlansRepo) FinishSchedulePlanRunFromRun(id, status, errMsg string, finishedAt, now time.Time) (domain.SchedulePlanRun, error) {
+	var out domain.SchedulePlanRun
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		out, err = r.turnSchedulePlanRunTerminalTx(tx, id, status, errMsg, finishedAt, now)
+		return err
+	})
+	return out, err
+}
+
+// CancelPendingSchedulePlanRun cancels a trigger that has not yet produced a
+// run. It returns changed=false when the ledger already moved past pending.
+func (r *SchedulePlansRepo) CancelPendingSchedulePlanRun(id string, now time.Time) (domain.SchedulePlanRun, bool, error) {
+	now = now.UTC()
+	var out domain.SchedulePlanRun
+	changed := false
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var row schedulePlanRunRow
+		if err := r.locking(tx).Where("id = ?", id).First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSchedulePlanRunNotFound
+			}
+			return err
+		}
+		current, err := schedulePlanRunRowFromPayload(row)
+		if err != nil {
+			return err
+		}
+		if current.Terminal() || current.Status != domain.SchedulePlanRunStatusPending {
+			out = current
+			return nil
+		}
+		current.Status = domain.SchedulePlanRunStatusCancelled
+		finished := now
+		current.FinishedAt = &finished
+		current.LeaseOwner = ""
+		current.LeaseUntil = nil
+		current.UpdatedAt = now
+		current.Revision++
+		if err := upsert(tx, "schedule_plan_runs", schedulePlanRunRowValues(current)); err != nil {
+			return err
+		}
+		out = current
+		changed = true
+		return nil
+	})
+	return out, changed, err
+}
