@@ -35,6 +35,8 @@ type Run struct {
 	SchedulePlanRevision      int               `json:"planRevision,omitempty"`
 	TriggerOrigin             string            `json:"triggerOrigin,omitempty"`
 	ScheduledFor              *time.Time        `json:"scheduledFor,omitempty"`
+	RootCauseNodeID           string            `json:"rootCauseNodeId,omitempty"`
+	BlockedNodeIDs            []string          `json:"blockedNodeIds,omitempty"`
 	Input                     string            `json:"input"`
 	Repository                RepositoryContext `json:"repository,omitempty"`
 	// Repositories lists every repository frozen into this run. Repository
@@ -195,6 +197,7 @@ type NodeRun struct {
 	GateResult            *GateResult     `json:"gateResult,omitempty"`
 	RouteDecision         *RouteDecision  `json:"routeDecision,omitempty"`
 	SkipReason            string          `json:"skipReason,omitempty"`
+	BlockedBy             string          `json:"blockedBy,omitempty"`
 	ChildRunID            string          `json:"childRunId,omitempty"`
 	StartedAt             time.Time       `json:"startedAt,omitzero"`
 	FinishedAt            time.Time       `json:"finishedAt,omitzero"`

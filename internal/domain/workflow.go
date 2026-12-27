@@ -147,7 +147,7 @@ type WorkflowEdge struct {
 	ID        string             `json:"id"`
 	Source    string             `json:"source"`
 	Target    string             `json:"target"`
-	When      string             `json:"when"` // success
+	When      string             `json:"when"` // success, failure, always, bypass
 	Condition *WorkflowCondition `json:"condition,omitempty"`
 }
 

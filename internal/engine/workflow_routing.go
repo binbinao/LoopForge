@@ -317,8 +317,14 @@ func jsonPointer(value any, pointer string) (any, bool) {
 
 // nodeReadiness waits for all incoming decisions before deciding whether to skip.
 func nodeReadiness(wf domain.WorkflowDefinition, run domain.Run, node domain.WorkflowNode) (ready, skip bool, reason string) {
+	ready, skip, reason, _ = nodeReadinessDetail(wf, run, node)
+	return ready, skip, reason
+}
+
+func nodeReadinessDetail(wf domain.WorkflowDefinition, run domain.Run, node domain.WorkflowNode) (ready, skip bool, reason, blockedBy string) {
 	incoming, selected, skipped := 0, 0, 0
 	var reasons []string
+	blocked := ""
 	for i, edge := range wf.Edges {
 		if edge.Target != node.ID {
 			continue
@@ -326,7 +332,7 @@ func nodeReadiness(wf domain.WorkflowDefinition, run domain.Run, node domain.Wor
 		incoming++
 		up := run.Nodes[edge.Source]
 		if up == nil {
-			return false, false, ""
+			return false, false, "", ""
 		}
 		switch up.Status {
 		case "skipped":
@@ -336,7 +342,29 @@ func nodeReadiness(wf domain.WorkflowDefinition, run domain.Run, node domain.Wor
 				reason += "（" + up.SkipReason + "）"
 			}
 			reasons = append(reasons, reason)
+			if up.BlockedBy != "" {
+				blocked = up.BlockedBy
+			}
+		case "failed":
+			if domain.EdgeRunsOnFailure(edge) {
+				selected++
+				continue
+			}
+			skipped++
+			reasons = append(reasons, edge.Source+" 执行失败")
+			if blocked == "" {
+				blocked = edge.Source
+			}
 		case "succeeded":
+			if domain.EdgeRunsAlways(edge) {
+				selected++
+				continue
+			}
+			if !domain.EdgeRunsOnSuccess(edge) {
+				skipped++
+				reasons = append(reasons, fmt.Sprintf("%s 已成功，未选择失败分支", edge.Source))
+				continue
+			}
 			conditional := edge.Condition != nil
 			for _, source := range wf.Nodes {
 				if source.ID == edge.Source && source.DefaultTarget == edge.Target {
@@ -346,7 +374,7 @@ func nodeReadiness(wf domain.WorkflowDefinition, run domain.Run, node domain.Wor
 			}
 			if conditional {
 				if up.RouteDecision == nil {
-					return false, false, ""
+					return false, false, "", ""
 				}
 				if !routeEdgeSelected(up.RouteDecision, edge, i) {
 					skipped++
@@ -362,19 +390,22 @@ func nodeReadiness(wf domain.WorkflowDefinition, run domain.Run, node domain.Wor
 			}
 			selected++
 		default:
-			return false, false, ""
+			return false, false, "", ""
 		}
 	}
 	if incoming == 0 {
-		return true, false, ""
+		return true, false, "", ""
+	}
+	if blocked != "" {
+		return false, true, strings.Join(reasons, "；"), blocked
 	}
 	if node.JoinRule == "none_failed_min_one_success" && selected > 0 {
-		return true, false, ""
+		return true, false, "", ""
 	}
 	if skipped == 0 {
-		return true, false, ""
+		return true, false, "", ""
 	}
-	return false, true, strings.Join(reasons, "；")
+	return false, true, strings.Join(reasons, "；"), ""
 }
 
 func validateJoinRule(node domain.WorkflowNode) error {
@@ -429,12 +460,15 @@ func validateRoutingWithArtifacts(wf domain.WorkflowDefinition, resolve func(dom
 			if edge.Condition != nil {
 				return fmt.Errorf("default edge %s must be unconditional", edge.ID)
 			}
+			if !domain.EdgeRunsOnSuccess(edge) {
+				return fmt.Errorf("default edge %s must be success", edge.ID)
+			}
 			defaults[edge.Source] = true
 		}
 		if edge.Condition == nil {
 			continue
 		}
-		if edge.When != "" && edge.When != "success" {
+		if !domain.EdgeRunsOnSuccess(edge) {
 			return fmt.Errorf("edge %s condition requires success", edge.ID)
 		}
 		conditions[edge.Source] = true
@@ -616,16 +650,19 @@ func propagateSkipped(wf domain.WorkflowDefinition, run *domain.Run) bool {
 			if nr == nil || nr.Status != "pending" {
 				continue
 			}
-			_, skip, reason := nodeReadiness(wf, *run, node)
+			_, skip, reason, blockedBy := nodeReadinessDetail(wf, *run, node)
 			if !skip {
 				continue
 			}
-			nr.Status, nr.SkipReason, nr.FinishedAt = "skipped", reason, time.Now().UTC()
+			nr.Status, nr.SkipReason, nr.BlockedBy, nr.FinishedAt = "skipped", reason, blockedBy, time.Now().UTC()
 			pass, changed = true, true
 		}
 		if !pass {
 			break
 		}
+	}
+	if domain.SyncRunFailureSummary(wf, run) {
+		changed = true
 	}
 	return changed
 }

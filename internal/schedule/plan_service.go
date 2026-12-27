@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -448,7 +449,15 @@ func (p *PlanService) syncRun(ledger domain.SchedulePlanRun, run domain.Run) dom
 			run = current
 		}
 		if !domain.TerminalRunStatus(run.Status) {
-			return ledger
+			rootCause, blocked := domain.RunFailureSummary(run.WorkflowSnapshot, run)
+			if rootCause == ledger.RootCauseNodeID && slices.Equal(blocked, ledger.BlockedNodeIDs) {
+				return ledger
+			}
+			updated, err := p.repo.SyncSchedulePlanRunFromRun(ledger.ID, "", "", rootCause, blocked, time.Time{}, p.now().UTC())
+			if err != nil {
+				return ledger
+			}
+			return updated
 		}
 	}
 	status := run.Status
@@ -456,11 +465,12 @@ func (p *PlanService) syncRun(ledger domain.SchedulePlanRun, run domain.Run) dom
 	if status == "failed" {
 		errMsg = planRunFailureMessage(run)
 	}
+	rootCause, blocked := domain.RunFailureSummary(run.WorkflowSnapshot, run)
 	finished := run.UpdatedAt
 	if finished.IsZero() {
 		finished = p.now().UTC()
 	}
-	updated, err := p.repo.FinishSchedulePlanRunFromRun(ledger.ID, status, errMsg, finished, p.now().UTC())
+	updated, err := p.repo.SyncSchedulePlanRunFromRun(ledger.ID, status, errMsg, rootCause, blocked, finished, p.now().UTC())
 	if err != nil {
 		return ledger
 	}

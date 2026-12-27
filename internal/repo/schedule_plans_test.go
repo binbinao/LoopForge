@@ -103,6 +103,53 @@ func TestSchedulePlansRepoLifecycleAndConcurrency(t *testing.T) {
 	}
 }
 
+func TestSchedulePlanRunSyncPersistsFailureAttribution(t *testing.T) {
+	st, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	plan := schedulePlanFixture(t, "project-a")
+	plan.ID = "sp-dag"
+	if _, err := st.PutSchedulePlan(plan, 0); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	ledger, created, err := st.CreateManualSchedulePlanRun(plan.ID, "dag-failure", nil, 7, "worker", time.Minute, now)
+	if err != nil || !created {
+		t.Fatalf("create manual ledger: created=%v err=%v", created, err)
+	}
+	if ledger.RootCauseNodeID != "" || len(ledger.BlockedNodeIDs) != 0 {
+		t.Fatalf("new ledger unexpectedly carries failure attribution: %+v", ledger)
+	}
+	running, err := st.SyncSchedulePlanRunFromRun(ledger.ID, "", "", "root", []string{"blocked"}, time.Time{}, now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running.Status != ledger.Status || running.RootCauseNodeID != "root" || len(running.BlockedNodeIDs) != 1 || running.BlockedNodeIDs[0] != "blocked" {
+		t.Fatalf("running ledger attribution = %+v", running)
+	}
+	unchanged, err := st.SyncSchedulePlanRunFromRun(ledger.ID, "", "", "root", []string{"blocked"}, time.Time{}, now.Add(2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unchanged.Revision != running.Revision {
+		t.Fatalf("idempotent sync changed revision from %d to %d", running.Revision, unchanged.Revision)
+	}
+	failed, err := st.SyncSchedulePlanRunFromRun(ledger.ID, "failed", "pipeline failed", "root", []string{"blocked"}, now.Add(2*time.Second), now.Add(3*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed.Status != "failed" || failed.Error != "pipeline failed" || failed.RootCauseNodeID != "root" ||
+		len(failed.BlockedNodeIDs) != 1 || failed.BlockedNodeIDs[0] != "blocked" || failed.FinishedAt == nil {
+		t.Fatalf("failed ledger attribution = %+v", failed)
+	}
+	stored, ok := st.SchedulePlanRun(ledger.ID)
+	if !ok || stored.Status != "failed" || stored.RootCauseNodeID != "root" || len(stored.BlockedNodeIDs) != 1 {
+		t.Fatalf("reloaded ledger = %+v ok=%v", stored, ok)
+	}
+}
+
 func TestSchedulePlansRepoCreateRejectsDuplicateAndMissingUpdate(t *testing.T) {
 	st, err := OpenTest()
 	if err != nil {

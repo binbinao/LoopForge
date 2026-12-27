@@ -134,8 +134,9 @@ func TestConditionalRoutingReplayChecksOnlySelectedRoles(t *testing.T) {
 			}
 			switch {
 			case tc.wantError != "":
-				if large.Status != "failed" || !strings.Contains(large.Error, tc.wantError) || after.Nodes["implement"].Status != "pending" {
-					t.Fatalf("Large should fail before execution, got %+v", large)
+				if large.Status != "failed" || !strings.Contains(large.Error, tc.wantError) || after.Nodes["implement"].Status != "skipped" ||
+					after.Nodes["implement"].BlockedBy != "large" || after.RootCauseNodeID != "large" {
+					t.Fatalf("Large should fail before execution and block downstream, got %+v", large)
 				}
 				for _, event := range after.Events[len(before.Events):] {
 					if event.NodeID == "large" && (event.Type == "node.started" || event.Type == "node.retry") {

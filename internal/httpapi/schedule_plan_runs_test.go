@@ -664,3 +664,54 @@ func TestSchedulePlanCancelRunningAndPendingRuns(t *testing.T) {
 		}
 	})
 }
+
+func TestSchedulePlanFailedRunPersistsRootCauseAndBlockedNodes(t *testing.T) {
+	f := newPlanRunFixture(t, nil, nil, nil)
+	f.engine.ConfigureExecution("spr-engine-instance", "spr-test-host", time.Minute, true)
+	wf := domain.WorkflowDefinition{
+		ID: "dag-failure-workflow", Name: "DAG failure", ProjectID: "spr-project", Status: "published", Version: 1,
+		SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{
+			{ID: "root", Name: "Root", Type: "script", ScriptLanguage: "shell", Script: "exit 1", MaxAttempts: 1},
+			{ID: "blocked", Name: "Blocked", Type: "script", ScriptLanguage: "shell", Script: "true", MaxAttempts: 1},
+		},
+		Edges: []domain.WorkflowEdge{{ID: "root-blocked", Source: "root", Target: "blocked", When: "success"}},
+	}
+	if err := f.store.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	plan := createPlanRunPlan(t, f, "dag-failure-plan", map[string]any{"description": "failure plan", "maxConcurrent": 2, "workflowId": wf.ID})
+	rec := planRequestAuthed(t, f.server, f.owner, http.MethodPost, "/api/schedule-plans/"+plan.ID+"/run", map[string]any{
+		"idempotencyKey": "dag-failure-trigger",
+	})
+	ledger := decodePlanResponse[domain.SchedulePlanRun](t, rec, http.StatusCreated)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		run, ok := f.store.RunState(ledger.RunID)
+		if ok && domain.TerminalRunStatus(run.Status) {
+			if run.Status != "failed" {
+				t.Fatalf("run status = %s, want failed", run.Status)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run did not finish: status=%s admission=%s root=%s blocked=%s", run.Status, run.AdmissionState, run.Nodes["root"].Status, run.Nodes["blocked"].Status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	detail := decodePlanResponse[domain.SchedulePlanRun](
+		t, planRequestAuthed(t, f.server, f.owner, http.MethodGet, "/api/schedule-plan-runs/"+ledger.ID, nil), http.StatusOK)
+	if detail.Status != domain.SchedulePlanRunStatusFailed || detail.RootCauseNodeID != "root" ||
+		len(detail.BlockedNodeIDs) != 1 || detail.BlockedNodeIDs[0] != "blocked" {
+		t.Fatalf("failed plan ledger = %+v", detail)
+	}
+	run := decodePlanResponse[domain.Run](
+		t, planRequestAuthed(t, f.server, f.owner, http.MethodGet, "/api/runs/"+ledger.RunID, nil), http.StatusOK)
+	if run.RootCauseNodeID != "root" || len(run.BlockedNodeIDs) != 1 || run.BlockedNodeIDs[0] != "blocked" {
+		t.Fatalf("run failure attribution = %+v", run)
+	}
+	if run.Nodes["root"].Status != "failed" || run.Nodes["blocked"].Status != "skipped" ||
+		run.Nodes["blocked"].BlockedBy != "root" || run.Nodes["blocked"].SkipReason == "" {
+		t.Fatalf("run nodes = root %+v blocked %+v", run.Nodes["root"], run.Nodes["blocked"])
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -76,8 +77,19 @@ func (h *schedulePlansHandlers) syncSchedulePlanRunForRead(ledger domain.Schedul
 		return ledger
 	}
 	run, ok := h.repo.RunState(ledger.RunID)
-	if !ok || !domain.TerminalRunStatus(run.Status) {
+	if !ok {
 		return ledger
+	}
+	rootCause, blocked := domain.RunFailureSummary(run.WorkflowSnapshot, run)
+	if !domain.TerminalRunStatus(run.Status) {
+		if rootCause == ledger.RootCauseNodeID && slices.Equal(blocked, ledger.BlockedNodeIDs) {
+			return ledger
+		}
+		updated, err := h.repo.SyncSchedulePlanRunFromRun(ledger.ID, "", "", rootCause, blocked, run.UpdatedAt, run.UpdatedAt)
+		if err != nil {
+			return ledger
+		}
+		return updated
 	}
 	message := ""
 	if run.Status == "failed" {
@@ -91,7 +103,7 @@ func (h *schedulePlansHandlers) syncSchedulePlanRunForRead(ledger domain.Schedul
 			message = "run failed"
 		}
 	}
-	updated, err := h.repo.FinishSchedulePlanRunFromRun(ledger.ID, run.Status, message, run.UpdatedAt, run.UpdatedAt)
+	updated, err := h.repo.SyncSchedulePlanRunFromRun(ledger.ID, run.Status, message, rootCause, blocked, run.UpdatedAt, run.UpdatedAt)
 	if err != nil {
 		return ledger
 	}
