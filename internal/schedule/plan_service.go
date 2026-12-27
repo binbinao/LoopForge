@@ -156,6 +156,12 @@ func (p *PlanService) Tick(ctx context.Context) (PlanTickResult, error) {
 	}
 	var result PlanTickResult
 	p.syncRunningLedgers()
+	if err := p.recoverCancellingLedgers(); err != nil {
+		return result, err
+	}
+	if err := p.cleanupTerminalCancelledRuns(); err != nil {
+		return result, err
+	}
 	now := p.now().UTC()
 	pending, err := p.repo.ClaimPendingSchedulePlanRuns(now, p.instanceID, p.leaseTTL)
 	if err != nil {
@@ -198,7 +204,10 @@ func (p *PlanService) Tick(ctx context.Context) (PlanTickResult, error) {
 			result.Queued++
 		case domain.SchedulePlanRunStatusPending:
 			result.Triggered++
-			p.cancelDisplacedLedgers(admission.Cancelled)
+			if err := p.cancelDisplacedLedgers(admission.Cancelled); err != nil {
+				_ = p.repo.ReleaseSchedulePlanRunLease(ledger.ID, p.instanceID, p.now().UTC())
+				return result, err
+			}
 			if p.materializeLeased(ctx, ledger) {
 				result.Failed++
 			}
@@ -217,16 +226,79 @@ func (p *PlanService) syncRunningLedgers() {
 	}
 }
 
-func (p *PlanService) cancelDisplacedLedgers(displaced []domain.SchedulePlanRun) {
-	for _, ledger := range displaced {
-		if strings.TrimSpace(ledger.RunID) == "" {
-			continue
+// recoverCancellingLedgers replays durable cancellation intent for displaced
+// active triggers. The ledger only becomes terminal cancelled after its linked
+// run (or deterministic pending run) is confirmed cancelled, so a crash or
+// cancellation failure can safely retry on any scheduler instance.
+func (p *PlanService) recoverCancellingLedgers() error {
+	ledgers, err := p.repo.CancellingSchedulePlanRuns()
+	if err != nil {
+		return err
+	}
+	for _, ledger := range ledgers {
+		if err := p.cancelLedgerRun(ledger); err != nil {
+			return fmt.Errorf("cancel displaced plan run %s: %w", ledger.ID, err)
 		}
-		p.cancelRun(ledger.RunID)
-		if run, ok := p.repo.RunState(ledger.RunID); ok && domain.TerminalRunStatus(run.Status) {
-			p.syncRun(ledger, run)
+		if _, _, err := p.repo.CancelSchedulePlanRun(ledger.ID, p.now().UTC()); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+// cleanupTerminalCancelledRuns closes the recovery gap for legacy or
+// crash-stranded terminal cancelled ledgers that still point at an active run.
+func (p *PlanService) cleanupTerminalCancelledRuns() error {
+	ledgers, err := p.repo.CancelledSchedulePlanRunsWithActiveRun(200)
+	if err != nil {
+		return err
+	}
+	for _, ledger := range ledgers {
+		if err := p.cancelLedgerRun(ledger); err != nil {
+			return fmt.Errorf("cancel orphaned run for cancelled plan run %s: %w", ledger.ID, err)
+		}
+	}
+	return nil
+}
+
+func (p *PlanService) cancelDisplacedLedgers(displaced []domain.SchedulePlanRun) error {
+	for _, ledger := range displaced {
+		if err := p.cancelLedgerRun(ledger); err != nil {
+			return fmt.Errorf("cancel displaced plan run %s: %w", ledger.ID, err)
+		}
+		if _, _, err := p.repo.CancelSchedulePlanRun(ledger.ID, p.now().UTC()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *PlanService) linkedRunID(ledger domain.SchedulePlanRun) string {
+	if runID := strings.TrimSpace(ledger.RunID); runID != "" {
+		if _, ok := p.repo.RunState(runID); ok {
+			return runID
+		}
+	}
+	if runID, ok := p.repo.SchedulePlanRunLinkedRunID(ledger.ID); ok {
+		return runID
+	}
+	runID := domain.SchedulePlanRunRunID(ledger.ID)
+	if _, ok := p.repo.RunState(runID); ok {
+		return runID
+	}
+	return ""
+}
+
+func (p *PlanService) cancelLedgerRun(ledger domain.SchedulePlanRun) error {
+	runID := p.linkedRunID(ledger)
+	if runID == "" {
+		return nil
+	}
+	run, ok := p.repo.RunState(runID)
+	if !ok || domain.TerminalRunStatus(run.Status) {
+		return nil
+	}
+	return p.cancelRun(runID)
 }
 
 func (p *PlanService) launchForLedger(ledger domain.SchedulePlanRun, input string) domain.SchedulePlanLaunch {
@@ -297,6 +369,13 @@ func (p *PlanService) materializeLeased(ctx context.Context, ledger domain.Sched
 func (p *PlanService) finishMaterialization(ledger domain.SchedulePlanRun, owner string, run domain.Run, launchErr error) (domain.SchedulePlanRun, bool, bool) {
 	now := p.now().UTC()
 	if launchErr != nil {
+		if current, ok := p.repo.SchedulePlanRun(ledger.ID); ok &&
+			(current.Status == domain.SchedulePlanRunStatusCancelling || current.Status == domain.SchedulePlanRunStatusCancelled) {
+			if strings.TrimSpace(run.ID) != "" {
+				_ = p.cancelRun(run.ID)
+			}
+			return current, false, current.Terminal()
+		}
 		failed, ferr := p.repo.FailSchedulePlanRunMaterialization(ledger.ID, owner, launchErr.Error(), now)
 		if ferr != nil {
 			lost := errors.Is(ferr, repo.ErrSchedulePlanRunLeaseLost) || errors.Is(ferr, repo.ErrSchedulePlanRunNotFound)
@@ -312,9 +391,9 @@ func (p *PlanService) finishMaterialization(ledger domain.SchedulePlanRun, owner
 	updated, err := p.repo.CompleteSchedulePlanRunMaterialized(ledger.ID, run.ID, owner, now)
 	if err != nil {
 		if current, ok := p.repo.SchedulePlanRun(ledger.ID); ok {
-			if current.Terminal() && current.Status == domain.SchedulePlanRunStatusCancelled {
-				p.cancelRun(run.ID)
-				return current, false, true
+			if current.Status == domain.SchedulePlanRunStatusCancelled || current.Status == domain.SchedulePlanRunStatusCancelling {
+				_ = p.cancelRun(run.ID)
+				return current, false, current.Terminal()
 			}
 			if errors.Is(err, repo.ErrSchedulePlanRunLeaseLost) || errors.Is(err, repo.ErrSchedulePlanRunNotFound) {
 				return current, false, false
@@ -323,23 +402,23 @@ func (p *PlanService) finishMaterialization(ledger domain.SchedulePlanRun, owner
 		return ledger, !errors.Is(err, repo.ErrSchedulePlanRunLeaseLost) && !errors.Is(err, repo.ErrSchedulePlanRunNotFound), false
 	}
 	if updated.Terminal() && updated.Status == domain.SchedulePlanRunStatusCancelled {
-		p.cancelRun(run.ID)
+		_ = p.cancelRun(run.ID)
 		return updated, false, true
 	}
 	return p.syncRun(updated, run), false, true
 }
 
-func (p *PlanService) cancelRun(runID string) {
+func (p *PlanService) cancelRun(runID string) error {
 	if p.launcher == nil || strings.TrimSpace(runID) == "" {
-		return
+		return nil
 	}
 	if canceller, ok := p.launcher.(planRunCanceller); ok {
-		_ = canceller.CancelSchedulePlanRun(runID)
-		return
+		return canceller.CancelSchedulePlanRun(runID)
 	}
 	if canceller, ok := p.launcher.(interface{ Cancel(string) error }); ok {
-		_ = canceller.Cancel(runID)
+		return canceller.Cancel(runID)
 	}
+	return nil
 }
 
 func planRunFailureMessage(run domain.Run) string {
@@ -410,6 +489,12 @@ func (p *PlanService) TriggerManual(ctx context.Context, planID, idempotencyKey 
 		ctx = context.Background()
 	}
 	p.syncRunningLedgers()
+	if err := p.recoverCancellingLedgers(); err != nil {
+		return domain.SchedulePlanRun{}, false, err
+	}
+	if err := p.cleanupTerminalCancelledRuns(); err != nil {
+		return domain.SchedulePlanRun{}, false, err
+	}
 	now := p.now().UTC()
 	admission, err := p.repo.AdmitManualSchedulePlanRun(planID, idempotencyKey, parameters, requestedByUserID, p.instanceID, p.leaseTTL, now)
 	if err != nil {
@@ -419,7 +504,10 @@ func (p *PlanService) TriggerManual(ctx context.Context, planID, idempotencyKey 
 	if !admission.Created {
 		return p.SyncRun(ledger), false, nil
 	}
-	p.cancelDisplacedLedgers(admission.Cancelled)
+	if err := p.cancelDisplacedLedgers(admission.Cancelled); err != nil {
+		_ = p.repo.ReleaseSchedulePlanRunLease(ledger.ID, p.instanceID, p.now().UTC())
+		return ledger, true, err
+	}
 	if ledger.Status != domain.SchedulePlanRunStatusPending {
 		return ledger, true, nil
 	}
@@ -437,44 +525,30 @@ func (p *PlanService) Cancel(ctx context.Context, ledgerID string) (domain.Sched
 	if !ok {
 		return domain.SchedulePlanRun{}, repo.ErrSchedulePlanRunNotFound
 	}
+	if ledger.Status == domain.SchedulePlanRunStatusCancelled {
+		// Repeated cancel also retries cancel for a legacy terminal ledger
+		// whose linked run outlived the ledger transition.
+		if err := p.cancelLedgerRun(ledger); err != nil {
+			return ledger, err
+		}
+		return ledger, nil
+	}
 	if ledger.Terminal() {
 		return ledger, nil
 	}
-	if ledger.Status == domain.SchedulePlanRunStatusPending || ledger.Status == domain.SchedulePlanRunStatusQueued {
-		updated, changed, err := p.repo.CancelPendingSchedulePlanRun(ledger.ID, p.now().UTC())
-		if err != nil {
-			return domain.SchedulePlanRun{}, err
-		}
-		if changed {
-			if strings.TrimSpace(updated.RunID) != "" {
-				p.cancelRun(updated.RunID)
-			}
-			return updated, nil
-		}
-		ledger = updated
-		if ledger.Terminal() {
-			return ledger, nil
-		}
+	updated, _, err := p.repo.RequestSchedulePlanRunCancellation(ledger.ID, p.now().UTC())
+	if err != nil {
+		return domain.SchedulePlanRun{}, err
 	}
-	if strings.TrimSpace(ledger.RunID) != "" {
-		p.cancelRun(ledger.RunID)
-		if ledger.Status == domain.SchedulePlanRunStatusRunning {
-			if synced := p.SyncRun(ledger); synced.Terminal() {
-				return synced, nil
-			}
-		}
-		updated, _, err := p.repo.CancelSchedulePlanRun(ledger.ID, p.now().UTC())
-		if err != nil {
-			return domain.SchedulePlanRun{}, err
-		}
+	if updated.Terminal() {
 		return updated, nil
 	}
-	if ledger.Status == domain.SchedulePlanRunStatusRunning {
-		updated, _, err := p.repo.CancelSchedulePlanRun(ledger.ID, p.now().UTC())
-		if err != nil {
-			return domain.SchedulePlanRun{}, err
-		}
-		return updated, nil
+	if err := p.cancelLedgerRun(updated); err != nil {
+		return updated, err
 	}
-	return p.SyncRun(ledger), nil
+	cancelled, _, err := p.repo.CancelSchedulePlanRun(updated.ID, p.now().UTC())
+	if err != nil {
+		return domain.SchedulePlanRun{}, err
+	}
+	return cancelled, nil
 }

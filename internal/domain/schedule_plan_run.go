@@ -11,13 +11,18 @@ const (
 	SchedulePlanTriggerOriginTimer  = "timer"
 	SchedulePlanTriggerOriginManual = "manual_run"
 
-	SchedulePlanRunStatusPending   = "pending"
-	SchedulePlanRunStatusRunning   = "running"
-	SchedulePlanRunStatusQueued    = "queued"
-	SchedulePlanRunStatusSucceeded = "succeeded"
-	SchedulePlanRunStatusFailed    = "failed"
-	SchedulePlanRunStatusCancelled = "cancelled"
-	SchedulePlanRunStatusSkipped   = "skipped"
+	SchedulePlanRunStatusPending = "pending"
+	SchedulePlanRunStatusRunning = "running"
+	SchedulePlanRunStatusQueued  = "queued"
+	// SchedulePlanRunStatusCancelling is the durable intent state for a
+	// displaced or explicitly cancelled trigger whose linked run has not yet
+	// been confirmed cancelled. It is intentionally non-terminal so recovery
+	// can retry cancellation without rewriting a terminal ledger row.
+	SchedulePlanRunStatusCancelling = "cancelling"
+	SchedulePlanRunStatusSucceeded  = "succeeded"
+	SchedulePlanRunStatusFailed     = "failed"
+	SchedulePlanRunStatusCancelled  = "cancelled"
+	SchedulePlanRunStatusSkipped    = "skipped"
 
 	SchedulePlanRunSkipMissedGrace    = "missed_grace"
 	SchedulePlanRunSkipMaxConcurrent  = "max_concurrent"
