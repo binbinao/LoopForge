@@ -189,6 +189,7 @@ func (p *PlanService) recordRunQueued(ledger domain.SchedulePlanRun) {
 	event.MetricUnit = "count"
 	event.Message = "plan run queued: " + ledger.QueueReason
 	event.Attributes["reason"] = ledger.QueueReason
+	event.Attributes["queueReason"] = ledger.QueueReason
 	event.Attributes["status"] = ledger.Status
 	event.Timestamp = ledger.CreatedAt
 	p.recordPlanEvent(event)
@@ -204,8 +205,85 @@ func (p *PlanService) recordRunSkipped(ledger domain.SchedulePlanRun) {
 	event.MetricUnit = "count"
 	event.Message = "plan run skipped: " + ledger.SkipReason
 	event.Attributes["reason"] = ledger.SkipReason
+	event.Attributes["skipReason"] = ledger.SkipReason
+	event.Attributes["queueReason"] = ledger.QueueReason
 	event.Attributes["status"] = ledger.Status
 	event.Timestamp = ledger.CreatedAt
+	p.recordPlanEvent(event)
+}
+
+// recordRunQueueLatency records how long a plan run waited from queue entry
+// (or creation for a directly claimed row) until it was claimed and started.
+func (p *PlanService) recordRunQueueLatency(ledger domain.SchedulePlanRun, run domain.Run) {
+	if ledger.StartedAt == nil || ledger.StartedAt.IsZero() {
+		return
+	}
+	started := ledger.StartedAt.UTC()
+	base := ledger.CreatedAt.UTC()
+	basis := "created"
+	if ledger.QueuedAt != nil && !ledger.QueuedAt.IsZero() {
+		base = ledger.QueuedAt.UTC()
+		basis = "queued"
+	}
+	if base.IsZero() {
+		base = started
+	}
+	latency := started.Sub(base).Milliseconds()
+	if latency < 0 {
+		latency = 0
+	}
+	event := ledgerEventBase(ledger, run)
+	event.ID = schedulePlanEventID(domain.SchedulePlanEventRunQueueLatency, ledger.ID, strconv.Itoa(ledger.Revision))
+	event.Type = domain.SchedulePlanEventRunQueueLatency
+	event.Phase = "queue"
+	event.DurationMs = latency
+	event.MetricName = domain.SchedulePlanMetricQueueLatencyMs
+	event.MetricValue = float64(latency)
+	event.MetricUnit = domain.SchedulePlanMetricUnitMilliseconds
+	event.Message = fmt.Sprintf("plan run queue latency %dms (from %s)", latency, basis)
+	event.Timestamp = started
+	event.Attributes["queueLatencyMs"] = strconv.FormatInt(latency, 10)
+	event.Attributes["latencyFrom"] = basis
+	event.Attributes["status"] = ledger.Status
+	if ledger.TriggerOrigin != "" {
+		event.Attributes["triggerOrigin"] = ledger.TriggerOrigin
+	}
+	if ledger.QueueReason != "" {
+		event.Attributes["queueReason"] = ledger.QueueReason
+		event.Attributes["reason"] = ledger.QueueReason
+	}
+	if ledger.SkipReason != "" {
+		event.Attributes["skipReason"] = ledger.SkipReason
+		if _, ok := event.Attributes["reason"]; !ok {
+			event.Attributes["reason"] = ledger.SkipReason
+		}
+	}
+	p.recordPlanEvent(event)
+}
+
+// recordRunStarted emits the scheduler-wide triggered counter metric when a
+// ledger is claimed and starts executing.
+func (p *PlanService) recordRunStarted(ledger domain.SchedulePlanRun, run domain.Run) {
+	if ledger.StartedAt == nil || ledger.StartedAt.IsZero() {
+		return
+	}
+	started := ledger.StartedAt.UTC()
+	event := ledgerEventBase(ledger, run)
+	event.ID = schedulePlanEventID(domain.SchedulePlanEventRunStarted, ledger.ID, strconv.Itoa(ledger.Revision))
+	event.Type = domain.SchedulePlanEventRunStarted
+	event.Phase = "queue"
+	event.MetricName = domain.SchedulePlanMetricRunsTriggered
+	event.MetricValue = 1
+	event.MetricUnit = domain.SchedulePlanMetricUnitCount
+	event.Message = "plan run started"
+	event.Timestamp = started
+	event.Attributes["status"] = ledger.Status
+	if ledger.TriggerOrigin != "" {
+		event.Attributes["triggerOrigin"] = ledger.TriggerOrigin
+	}
+	if ledger.QueueReason != "" {
+		event.Attributes["queueReason"] = ledger.QueueReason
+	}
 	p.recordPlanEvent(event)
 }
 
@@ -401,6 +479,10 @@ func (p *PlanService) observeLedgerChange(prev, updated domain.SchedulePlanRun, 
 			}
 			p.recordRunDurations(updated, run)
 		}
+	}
+	if updated.StartedAt != nil && !updated.StartedAt.IsZero() && (prev.StartedAt == nil || prev.StartedAt.IsZero()) {
+		p.recordRunQueueLatency(updated, run)
+		p.recordRunStarted(updated, run)
 	}
 	if prev.Status != updated.Status {
 		p.recordApprovalWait(prev, updated, run)
