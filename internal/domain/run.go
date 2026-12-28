@@ -30,6 +30,15 @@ type Run struct {
 	ConcurrencyExempt         bool              `json:"concurrencyExempt,omitempty"`
 	CancelRequested           bool              `json:"cancelRequested"`
 	PauseRequested            bool              `json:"pauseRequested"`
+	SchedulePlanID            string            `json:"planId,omitempty"`
+	SchedulePlanRunID         string            `json:"planRunId,omitempty"`
+	SchedulePlanRevision      int               `json:"planRevision,omitempty"`
+	PlanTimeoutMinutes        int               `json:"planTimeoutMinutes,omitempty"`
+	PlanDeadline              time.Time         `json:"planDeadline,omitzero"`
+	TriggerOrigin             string            `json:"triggerOrigin,omitempty"`
+	ScheduledFor              *time.Time        `json:"scheduledFor,omitempty"`
+	RootCauseNodeID           string            `json:"rootCauseNodeId,omitempty"`
+	BlockedNodeIDs            []string          `json:"blockedNodeIds,omitempty"`
 	Input                     string            `json:"input"`
 	Repository                RepositoryContext `json:"repository,omitempty"`
 	// Repositories lists every repository frozen into this run. Repository
@@ -101,6 +110,26 @@ func (r Run) HistoricalGroup() bool {
 	return !r.IsWorkspace() && r.WorkflowSnapshot.CollaborationMode == "group"
 }
 
+// HasRetryingNode reports whether a node is parked between retry attempts.
+func (r Run) HasRetryingNode() bool {
+	for _, nr := range r.Nodes {
+		if nr != nil && nr.Status == "retrying" {
+			return true
+		}
+	}
+	return false
+}
+
+// HasWaitingApprovalNode reports whether a node is parked on a human gate.
+func (r Run) HasWaitingApprovalNode() bool {
+	for _, nr := range r.Nodes {
+		if nr != nil && nr.Status == "waiting_approval" {
+			return true
+		}
+	}
+	return false
+}
+
 // HasActiveNode reports whether any node of the run is still executing: it is
 // running or paused for input that the agent asked for mid-step.
 func (r Run) HasActiveNode() bool {
@@ -160,34 +189,47 @@ const RunOutputPreviewChars = 2500
 const RunFailureTailChars = 600
 
 type NodeRun struct {
-	KnowledgeReads  []KnowledgeRead `json:"knowledgeReads,omitempty"`
-	NodeID          string          `json:"nodeId"`
-	Status          string          `json:"status"`
-	Attempt         int             `json:"attempt"`
-	ReworkCount     int             `json:"reworkCount"`
-	SandboxID       string          `json:"sandboxId,omitempty"`
-	Output          string          `json:"output,omitempty"`
-	OutputTail      string          `json:"outputTail,omitempty"`
-	Error           string          `json:"error,omitempty"`
-	RecoveryState   string          `json:"recoveryState,omitempty"`
-	FailureKind     string          `json:"failureKind,omitempty"` // derived for public run views
-	Approvers       *NodeApprovers  `json:"approvers,omitempty"`   // derived for public run views
-	Provider        string          `json:"provider,omitempty"`
-	Model           string          `json:"model,omitempty"`
-	SessionID       string          `json:"sessionId,omitempty"`
-	ResumeSessionID string          `json:"resumeSessionId,omitempty"`
-	Activity        string          `json:"activity,omitempty"`
-	Feedback        string          `json:"feedback,omitempty"`
-	Usage           TokenUsage      `json:"usage"`
-	UsageSessionID  string          `json:"usageSessionId,omitempty"`
-	UsageCursor     TokenUsage      `json:"usageCursor,omitempty"`
-	ToolCalls       int             `json:"toolCalls"`
-	GateResult      *GateResult     `json:"gateResult,omitempty"`
-	RouteDecision   *RouteDecision  `json:"routeDecision,omitempty"`
-	SkipReason      string          `json:"skipReason,omitempty"`
-	ChildRunID      string          `json:"childRunId,omitempty"`
-	StartedAt       time.Time       `json:"startedAt,omitzero"`
-	FinishedAt      time.Time       `json:"finishedAt,omitzero"`
+	KnowledgeReads        []KnowledgeRead      `json:"knowledgeReads,omitempty"`
+	NodeID                string               `json:"nodeId"`
+	Status                string               `json:"status"`
+	Attempt               int                  `json:"attempt"`
+	ReworkCount           int                  `json:"reworkCount"`
+	SandboxID             string               `json:"sandboxId,omitempty"`
+	Output                string               `json:"output,omitempty"`
+	OutputTail            string               `json:"outputTail,omitempty"`
+	StructuredOutput      json.RawMessage      `json:"structuredOutput,omitempty"`
+	OutputArtifact        string               `json:"outputArtifact,omitempty"`
+	StructuredArtifact    string               `json:"structuredArtifact,omitempty"`
+	InputSnapshot         string               `json:"inputSnapshot,omitempty"`
+	InputSnapshotArtifact string               `json:"inputSnapshotArtifact,omitempty"`
+	Error                 string               `json:"error,omitempty"`
+	RecoveryState         string               `json:"recoveryState,omitempty"`
+	FailureKind           string               `json:"failureKind,omitempty"` // derived for public run views
+	Approvers             *NodeApprovers       `json:"approvers,omitempty"`   // derived for public run views
+	Provider              string               `json:"provider,omitempty"`
+	Model                 string               `json:"model,omitempty"`
+	SessionID             string               `json:"sessionId,omitempty"`
+	ResumeSessionID       string               `json:"resumeSessionId,omitempty"`
+	Activity              string               `json:"activity,omitempty"`
+	Feedback              string               `json:"feedback,omitempty"`
+	Usage                 TokenUsage           `json:"usage"`
+	UsageSessionID        string               `json:"usageSessionId,omitempty"`
+	UsageCursor           TokenUsage           `json:"usageCursor,omitempty"`
+	ToolCalls             int                  `json:"toolCalls"`
+	GateResult            *GateResult          `json:"gateResult,omitempty"`
+	RouteDecision         *RouteDecision       `json:"routeDecision,omitempty"`
+	SkipReason            string               `json:"skipReason,omitempty"`
+	BlockedBy             string               `json:"blockedBy,omitempty"`
+	ChildRunID            string               `json:"childRunId,omitempty"`
+	StartedAt             time.Time            `json:"startedAt,omitzero"`
+	FinishedAt            time.Time            `json:"finishedAt,omitzero"`
+	TimeoutSeconds        int                  `json:"timeoutSeconds,omitempty"`
+	RetryBackoffSeconds   int                  `json:"retryBackoffSeconds,omitempty"`
+	RetryBackoffUntil     time.Time            `json:"retryBackoffUntil,omitzero"`
+	RetryCount            int                  `json:"retryCount,omitempty"`
+	Attempts              []NodeAttemptResult  `json:"attempts,omitempty"`
+	Decision              *NodeDecisionRecord  `json:"decision,omitempty"`
+	DecisionHistory       []NodeDecisionRecord `json:"decisionHistory,omitempty"`
 
 	// LegacyRoutingReplay marks an explicit replay of an already attempted
 	// artifact router whose original role configuration was not recorded.
@@ -197,6 +239,33 @@ type NodeRun struct {
 	// Usage until a session result replaces it with authoritative totals.
 	UsageStreamCursors map[string]TokenUsage `json:"usageStreamCursors,omitempty"`
 	UsagePending       map[string]TokenUsage `json:"usagePending,omitempty"`
+}
+
+// NodeAttemptResult keeps the outcome of each execution attempt so retry and
+// timeout history survives restarts instead of being overwritten by the next
+// attempt.
+type NodeAttemptResult struct {
+	Attempt    int       `json:"attempt"`
+	Status     string    `json:"status"`
+	Error      string    `json:"error,omitempty"`
+	Timeout    bool      `json:"timeout,omitempty"`
+	StartedAt  time.Time `json:"startedAt,omitzero"`
+	FinishedAt time.Time `json:"finishedAt,omitzero"`
+}
+
+// NodeDecisionRecord is the durable audit record for a human approve/reject
+// decision. It is persisted with the run so the actor, time and reason remain
+// visible after resume and restart.
+type NodeDecisionRecord struct {
+	Actor          ActionActor `json:"actor,omitempty"`
+	Action         string      `json:"action"`
+	Reason         string      `json:"reason,omitempty"`
+	Context        string      `json:"context,omitempty"`
+	TargetID       string      `json:"targetId,omitempty"`
+	At             time.Time   `json:"at"`
+	GateAttempt    int         `json:"gateAttempt,omitempty"`
+	ReworkCount    int         `json:"reworkCount,omitempty"`
+	IdempotencyKey string      `json:"idempotencyKey,omitempty"`
 }
 
 // Question is what the node asks a human to supply: the actionRequired of

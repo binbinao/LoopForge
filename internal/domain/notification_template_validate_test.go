@@ -40,8 +40,20 @@ func TestValidateNotificationEvents(t *testing.T) {
 		{"run waiting", []string{"succeeded", "waiting"}, "run", "不支持的通知触发条件"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assertNotificationError(t, validateNotificationEvents(tc.events, tc.scope), tc.want)
+			assertNotificationError(t, validateNotificationEvents(tc.events, tc.scope, false), tc.want)
 		})
+	}
+}
+
+func TestCancelledNotificationEventScopedToSchedulePlans(t *testing.T) {
+	binding := NotificationBinding{Events: []string{"cancelled"}, Template: "{{status}}"}
+	assertNotificationError(t, ValidateNotificationBinding(binding), "不支持的通知触发条件")
+	assertNotificationError(t, ValidateNotificationBinding(NotificationBinding{Scope: "node", Events: []string{"failed", "cancelled"}, Template: "{{status}}"}), "不支持的通知触发条件")
+	if err := ValidateSchedulePlanNotificationBinding(binding); err != nil {
+		t.Fatalf("plan cancelled binding rejected: %v", err)
+	}
+	if err := ValidateSchedulePlanNotificationBinding(NotificationBinding{Scope: "run", Events: []string{"waiting", "cancelled"}, Template: "{{status}}"}); err != nil {
+		t.Fatalf("plan run-scoped waiting/cancelled binding rejected: %v", err)
 	}
 }
 

@@ -255,6 +255,69 @@ type scheduleJobRow struct {
 
 func (scheduleJobRow) TableName() string { return "schedule_jobs" }
 
+// schedulePlanRow stores a SchedulePlan payload and the indexed columns used
+// by list filters. Revision is the optimistic concurrency version.
+type schedulePlanRow struct {
+	ID        string     `gorm:"column:id;primaryKey;size:64"`
+	ProjectID string     `gorm:"column:project_id;size:64;index:idx_schedule_plans_project_archived,priority:1"`
+	Name      string     `gorm:"column:name;size:255"`
+	Enabled   int        `gorm:"column:enabled"`
+	Archived  int        `gorm:"column:archived;index:idx_schedule_plans_project_archived,priority:2"`
+	Revision  int        `gorm:"column:revision"`
+	Payload   []byte     `gorm:"column:payload;type:json"`
+	Created   *time.Time `gorm:"column:created_at"`
+	Updated   *time.Time `gorm:"column:updated_at"`
+}
+
+func (schedulePlanRow) TableName() string { return "schedule_plans" }
+
+// schedulePlanRunRow is the durable trigger ledger for schedule plans. The
+// unique (plan_id, trigger_key) index is the final at-most-once trigger
+// guarantee across concurrent schedulers and crashes.
+type schedulePlanRunRow struct {
+	ID         string     `gorm:"column:id;primaryKey;size:64"`
+	PlanID     string     `gorm:"column:plan_id;size:64;uniqueIndex:idx_schedule_plan_runs_plan_trigger,priority:1"`
+	TriggerKey string     `gorm:"column:trigger_key;size:255;uniqueIndex:idx_schedule_plan_runs_plan_trigger,priority:2"`
+	Status     string     `gorm:"column:status;size:32;index:idx_schedule_plan_runs_status"`
+	RunID      string     `gorm:"column:run_id;size:64;index:idx_schedule_plan_runs_run"`
+	LeaseOwner string     `gorm:"column:lease_owner;size:255"`
+	LeaseUntil *time.Time `gorm:"column:lease_until"`
+	QueueSeq   int64      `gorm:"column:queue_seq;not null;default:0"`
+	Attempts   int        `gorm:"column:attempts"`
+	Revision   int        `gorm:"column:revision"`
+	Payload    []byte     `gorm:"column:payload;type:json"`
+	Created    *time.Time `gorm:"column:created_at"`
+	Updated    *time.Time `gorm:"column:updated_at"`
+}
+
+func (schedulePlanRunRow) TableName() string { return "schedule_plan_runs" }
+
+// schedulePlanEventRow is one durable scheduler/execution event or metric
+// sample. Payload keeps the full domain event while indexed columns serve
+// bounded filtering and metric aggregation.
+type schedulePlanEventRow struct {
+	ID          string     `gorm:"column:id;primaryKey;size:64"`
+	PlanID      string     `gorm:"column:plan_id;size:64;index:idx_schedule_plan_events_plan_ts,priority:1"`
+	PlanRunID   string     `gorm:"column:plan_run_id;size:64;index:idx_schedule_plan_events_run"`
+	ProjectID   string     `gorm:"column:project_id;size:64;index:idx_schedule_plan_events_project"`
+	RunID       string     `gorm:"column:run_id;size:64;index:idx_schedule_plan_events_runid"`
+	NodeID      string     `gorm:"column:node_id;size:64"`
+	TraceID     string     `gorm:"column:trace_id;size:64;index:idx_schedule_plan_events_trace"`
+	SpanID      string     `gorm:"column:span_id;size:64"`
+	EventType   string     `gorm:"column:event_type;size:64;index:idx_schedule_plan_events_type"`
+	Phase       string     `gorm:"column:phase;size:32"`
+	MetricName  string     `gorm:"column:metric_name;size:64;index:idx_schedule_plan_events_metric"`
+	MetricValue float64    `gorm:"column:metric_value"`
+	MetricUnit  string     `gorm:"column:metric_unit;size:16"`
+	DurationMs  int64      `gorm:"column:duration_ms"`
+	Message     string     `gorm:"column:message;size:512"`
+	Timestamp   time.Time  `gorm:"column:timestamp;index:idx_schedule_plan_events_plan_ts,priority:2;index:idx_schedule_plan_events_ts"`
+	Payload     []byte     `gorm:"column:payload;type:json"`
+	Created     *time.Time `gorm:"column:created_at"`
+}
+
+func (schedulePlanEventRow) TableName() string { return "schedule_plan_events" }
+
 // scheduleJobExecutionRow is one schedule job execution; the indexed columns
 // mirror the payload for filtering.
 type scheduleJobExecutionRow struct {
@@ -379,6 +442,15 @@ type runRow struct {
 	WorkspaceEditUntil *time.Time `gorm:"column:workspace_edit_until"`
 	WorkspaceCleaned   *time.Time `gorm:"column:workspace_cleaned_at"`
 	CleanupNotBefore   *time.Time `gorm:"column:workspace_cleanup_not_before"`
+	SchedulePlanID     string     `gorm:"column:schedule_plan_id;size:64;index:idx_runs_schedule_plan"`
+	SchedulePlanRunID  string     `gorm:"column:schedule_plan_run_id;size:64;index:idx_runs_schedule_plan_run"`
+	SchedulePlanRev    int        `gorm:"column:schedule_plan_revision"`
+	PlanTimeoutMinutes int        `gorm:"column:plan_timeout_minutes"`
+	PlanDeadline       *time.Time `gorm:"column:plan_deadline"`
+	TriggerOrigin      string     `gorm:"column:trigger_origin;size:32"`
+	ScheduledFor       *time.Time `gorm:"column:scheduled_for"`
+	RootCauseNodeID    string     `gorm:"column:root_cause_node_id;size:128"`
+	BlockedNodeIDs     []byte     `gorm:"column:blocked_node_ids;type:json"`
 	Created            *time.Time `gorm:"column:created_at"`
 	Updated            *time.Time `gorm:"column:updated_at"`
 }
@@ -899,7 +971,7 @@ func allModels() []any {
 		projectRow{}, projectMemberRow{}, projectJoinRequestRow{}, projectCredentialRow{}, repositoryRow{}, businessDomainRow{}, businessDomainAssignmentRow{},
 		agentRow{}, ruleRow{}, skillRow{}, skillFileRow{}, mcpServerRow{}, mcpFileRow{}, executorRow{},
 		sandboxRow{},
-		workflowRow{}, syncConfigRow{}, scheduleJobRow{}, scheduleJobExecutionRow{}, scheduleJobExecutionStatRow{}, sharedScheduleVersionRow{},
+		workflowRow{}, syncConfigRow{}, scheduleJobRow{}, schedulePlanRow{}, schedulePlanRunRow{}, schedulePlanEventRow{}, scheduleJobExecutionRow{}, scheduleJobExecutionStatRow{}, sharedScheduleVersionRow{},
 		issueRow{}, issueCommentRow{}, issueImageRow{}, issueAttachmentRow{}, taskRow{},
 		runAdmissionLockRow{}, runRow{}, runNodeRow{}, runEventRow{}, runTelemetryRow{}, runLogRow{}, runArtifactRow{}, runArtifactBlobRow{}, runArtifactBlobChunk{}, runEvalRow{}, runIssueAssetRow{},
 		runPreviewRow{}, previewSessionRow{}, previewBlobRow{}, WorkspaceCheckpoint{}, workspaceCheckpointChunk{},

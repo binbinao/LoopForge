@@ -44,6 +44,9 @@ func shouldCommitNodeOutcome(r domain.Run, nr *domain.NodeRun, generation, attem
 	if r.Generation != generation || nr == nil {
 		return false
 	}
+	if r.CancelRequested {
+		return false
+	}
 	if nr.Status != "running" && nr.Status != "pending_input" {
 		return false
 	}
@@ -62,16 +65,32 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 			return
 		}
 		previousStatus := nr.Status
+		now := e.clockNow()
 		nr.Error = err.Error()
 		nr.RecoveryState = domain.RunRecoveryForError(err)
-		nr.FinishedAt = time.Now().UTC()
+		nr.FinishedAt = now
+		timedOut := errors.Is(err, ErrNodeTimeout)
+		attemptStatus := "failed"
+		if timedOut {
+			attemptStatus = "timeout"
+		}
+		recordNodeAttemptAt(nr, nr.Attempt, attemptStatus, err, timedOut, now)
 		reworkBudget := node.RejectTo != "" && r.Nodes[node.RejectTo] != nil && r.Nodes[node.RejectTo].ReworkCount >= max(1, node.MaxReworks)
 		if shouldRetryFailedAttempt(node, nr.Attempt, err) && !gateReworkReject(allowReject, nr) {
 			// The retry gets a clean workspace, so carry the concrete failure into
 			// {{feedback}} instead of making the next attempt rediscover it.
 			nr.Feedback = err.Error()
-			nr.Status = "pending"
 			nr.ChildRunID = ""
+			nr.RetryCount++
+			backoff := nodeRetryBackoff(node, nr.Attempt)
+			if backoff > 0 {
+				nr.Status = "retrying"
+				nr.RetryBackoffUntil = now.Add(backoff)
+				nr.Activity = fmt.Sprintf("执行失败，%s 后重试", backoff)
+			} else {
+				nr.Status = "pending"
+				nr.RetryBackoffUntil = time.Time{}
+			}
 			e.event(r, node.ID, "node.retry", "执行失败，准备重试："+err.Error())
 		} else if !configurationFailure && gateReworkReject(allowReject, nr) && reworkBudget {
 			// The agent keeps asking for upstream rework but the RejectTo node
@@ -80,12 +99,14 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 			// the node on a human gate instead: approve accepts the current
 			// upstream output and continues; anything else stays a human call.
 			nr.Status = "waiting_approval"
+			nr.RetryBackoffUntil = time.Time{}
 			nr.RecoveryState = domain.RunRecoveryNone
 			nr.Activity = "返工预算耗尽，等待人工决策"
 			nr.Error = fmt.Sprintf("上游节点 %s 返工次数已用尽（MaxReworks=%d），无法再次打回，等待人工决策（批准=接受当前结果继续下游）。Agent 理由：%s", node.RejectTo, max(1, node.MaxReworks), err.Error())
 			e.event(r, node.ID, "gate.waiting", "返工预算耗尽，等待人工决策："+err.Error())
 		} else {
 			nr.Status = "failed"
+			nr.RetryBackoffUntil = time.Time{}
 			e.event(r, node.ID, "node.failed", err.Error())
 		}
 		if !configurationFailure && allowReject && nr.Status == "failed" && node.RejectTo != "" &&
@@ -444,6 +465,7 @@ func (e *Engine) finishAtReason(id string, generation int, status, msg string, r
 		if finalStatus == "cancelled" || finalStatus == "failed" {
 			e.cancelRunningNodes(r)
 		}
+		domain.SyncRunFailureSummary(workflowForRun(e.repo, *r), r)
 		r.Status, settledStatus = finalStatus, finalStatus
 		e.event(r, "", "run."+finalStatus, finalMessage)
 		// A child LOOP shares the parent's issue; only the top-level run delivers it.
@@ -477,7 +499,7 @@ func (e *Engine) finishAtReason(id string, generation int, status, msg string, r
 // person, which makes a late failure settlement stale.
 func hasActiveNode(r domain.Run) bool {
 	for _, nr := range r.Nodes {
-		if nr != nil && (nr.Status == "running" || nr.Status == "waiting_approval" || nr.Status == "pending_input") {
+		if nr != nil && (nr.Status == "running" || nr.Status == "waiting_approval" || nr.Status == "retrying" || nr.Status == "pending_input") {
 			return true
 		}
 	}
@@ -490,10 +512,11 @@ func hasActiveNode(r domain.Run) bool {
 // 最终报 "retry node not found"。
 func (e *Engine) cancelRunningNodes(r *domain.Run) {
 	for nodeID, nr := range r.Nodes {
-		if nr == nil || nr.Status != "running" {
+		if nr == nil || (nr.Status != "running" && nr.Status != "retrying") {
 			continue
 		}
 		nr.Status = "cancelled"
+		nr.RetryBackoffUntil = time.Time{}
 		if nr.FinishedAt.IsZero() {
 			nr.FinishedAt = time.Now().UTC()
 		}

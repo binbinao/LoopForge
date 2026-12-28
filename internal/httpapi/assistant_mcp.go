@@ -533,19 +533,8 @@ func bindAssistantMCP(st *repo.Store, server domain.MCPServerDefinition, user do
 }
 
 func redactAssistantSecrets(text string, user domain.User) string {
-	claudeSecret, _ := domain.SplitClaudeCodeCredential(user.ClaudeCodeAPIKey)
-	for _, secret := range []string{user.CodeBuddyAPIKey, user.CodexAPIKey, claudeSecret, user.GitToken} {
-		secret = strings.TrimSpace(secret)
-		if secret != "" {
-			text = strings.ReplaceAll(text, secret, "[redacted]")
-		}
-	}
-	for _, credential := range runtime.AgentCLIUserCredentials(user) {
-		if key := strings.TrimSpace(credential.APIKey); key != "" {
-			text = strings.ReplaceAll(text, key, "[redacted]")
-		}
-	}
-	return gitSecretRedactions.redact(text, "[redacted]")
+	text = domain.RedactSecrets(text, assistantUserSecrets(user))
+	return gitSecretRedactions.redact(text, domain.RedactedPlaceholder)
 }
 
 // assistantSessionReadOperation marks read-only platform tools that return

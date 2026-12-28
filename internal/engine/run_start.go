@@ -103,6 +103,22 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 // startWorkflowDefinitionSeeded lets seed adjust the new run (node states,
 // artifacts) after every node is initialized and before it is persisted.
 func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool, seed func(*domain.Run)) (domain.Run, error) {
+	return e.startWorkflowDefinitionSeededWithOptions(ctx, wf, input, repositories, executionContext, workspace, seed, runStartOptions{})
+}
+
+// runStartOptions carries deterministic identity for a frozen schedule plan
+// launch. A recovered plan run reuses the same ID so it can never create a
+// second LOOP run.
+type runStartOptions struct {
+	runID string
+}
+
+func (e *Engine) startWorkflowDefinitionSeededWithOptions(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool, seed func(*domain.Run), opts runStartOptions) (domain.Run, error) {
+	if opts.runID != "" {
+		if existing, ok := e.repo.RunState(opts.runID); ok {
+			return existing, nil
+		}
+	}
 	if executionContext.IsEvolutionReplay() {
 		if err := e.validateEvolutionReplayDefinition(wf, repositories); err != nil {
 			return domain.Run{}, err
@@ -264,12 +280,18 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		}
 	}
 	now := time.Now().UTC()
-	id := fmt.Sprintf("run-%d", now.UnixNano())
+	id := opts.runID
+	if id == "" {
+		id = fmt.Sprintf("run-%d", now.UnixNano())
+	}
 	var firstRepository domain.RepositoryContext
 	if len(repositories) > 0 {
 		firstRepository = repositories[0]
 	}
-	executionContext.RunID, executionContext.TraceID, executionContext.WorkflowID, executionContext.WorkflowVersion = id, id, workflowID, wf.Version
+	executionContext.RunID, executionContext.WorkflowID, executionContext.WorkflowVersion = id, workflowID, wf.Version
+	if strings.TrimSpace(executionContext.TraceID) == "" {
+		executionContext.TraceID = id
+	}
 	wf.SandboxSnapshot = sandbox
 	wf.RoutingRoleFingerprints = captureRoutingRoleFingerprints(e.repo, wf)
 	var canaryNames []string

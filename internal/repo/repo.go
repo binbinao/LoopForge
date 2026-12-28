@@ -177,6 +177,7 @@ type AnalyticsRepo struct {
 type Store struct {
 	*deps
 	*CatalogRepo
+	*SchedulePlansRepo
 	*ProjectsRepo
 	*ProjectCredentialsRepo
 	*BusinessDomainsRepo
@@ -221,6 +222,7 @@ func newStore(db *gorm.DB) *Store {
 	s.NotificationsRepo = &NotificationsRepo{deps: d, users: s.UsersRepo, projects: s.ProjectsRepo, interactions: s.BotInteractionsRepo}
 	s.AssistantRepo.notifications = s.NotificationsRepo
 	s.CatalogRepo = &CatalogRepo{deps: d, projects: s.ProjectsRepo, notifications: s.NotificationsRepo}
+	s.SchedulePlansRepo = &SchedulePlansRepo{deps: d}
 	s.IssuesRepo = &IssuesRepo{deps: d, projects: s.ProjectsRepo, users: s.UsersRepo, tasks: s.TasksRepo}
 	s.NotificationsRepo.issues = s.IssuesRepo
 	s.RunnersRepo = &RunnersRepo{deps: d, projects: s.ProjectsRepo}

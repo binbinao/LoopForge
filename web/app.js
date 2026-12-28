@@ -1147,6 +1147,12 @@ async function boot(){
       else if(state.selectedRun)showRunList();
       return;
     }
+    if(name==='schedulePlans'){
+      const timelineRun=schedulePlanTimelineRouteId();
+      if(timelineRun&&typeof spOpenSchedulePlanTimelineByRunId==='function')void spOpenSchedulePlanTimelineByRunId(timelineRun,{fromRoute:true});
+      else if(typeof closeSchedulePlanTimelineForRoute==='function')closeSchedulePlanTimelineForRoute();
+      return;
+    }
     if(name==='flow')await applyFlowRoute();
     if(name==='evolution'&&typeof evoApplyRoute==='function')evoApplyRoute();
     if(name==='agents')applyAgentRoute();
@@ -2188,7 +2194,7 @@ function setSettingsSidebarExpanded(expanded,focusToggle=false){
     });
   }
 }
-function viewTitles(){return {management:'设置',collaboration:'AI 工作台',issues:'需求列表',aiSchedules:'定时任务',bots:'通道管理',assistant:'AI 助手',runs:'运行记录',approvals:'待我确认',sops:'流程模板',flow:'流程设计',agents:'角色定义',mcp:'能力资产',rules:'能力资产',skills:'能力资产',knowledge:'我的知识库',sandboxes:'沙箱管理',observability:'统计',projects:'项目配置',projectCredentials:'凭据管理',platform:'平台管理',runners:'执行机器',settings:'个人配置',access:'访问密钥',guide:'访问密钥',evolution:'RSI工作台'}}
+function viewTitles(){return {management:'设置',collaboration:'AI 工作台',issues:'需求列表',aiSchedules:'定时任务',schedulePlans:'计划管理',bots:'通道管理',assistant:'AI 助手',runs:'运行记录',approvals:'待我确认',sops:'流程模板',flow:'流程设计',agents:'角色定义',mcp:'能力资产',rules:'能力资产',skills:'能力资产',knowledge:'我的知识库',sandboxes:'沙箱管理',observability:'统计',projects:'项目配置',projectCredentials:'凭据管理',platform:'平台管理',runners:'执行机器',settings:'个人配置',access:'访问密钥',guide:'访问密钥',evolution:'RSI工作台'}}
 // 从流程模板打开的流程设计）按 data-nav-match 高亮它们所属的入口。
 function settingsNavMatches(btn,name){return btn.dataset.view===name||String(btn.dataset.navMatch||'').split(/\s+/).includes(name)}
 const assetTypeGroups={capability:['mcp','rules','skills']};
@@ -2221,6 +2227,9 @@ function routePart(index){
 }
 function runRouteId(){
   return routePart(0)==='runs'?routePart(1):'';
+}
+function schedulePlanTimelineRouteId(){
+  return routePart(0)==='schedulePlans'&&routePart(1)==='runs'?routePart(2):'';
 }
 function collaborationRouteId(){return routePart(0)==='collaboration'?routePart(1):''}
 function flowRouteId(){
@@ -2357,6 +2366,7 @@ async function selectProject(projectId){
     if(activeViewName()==='projects'&&parseProjectAdminRoute(location.hash)?.id){const next=projectAdminHash(state.projectAdminDetailId||'',state.projectAdminTab);if(location.hash!==next)history.replaceState(history.state,'',next)}
   }
   if(state.currentView==='aiSchedules')refreshAISchedules();
+  if(typeof resetSchedulePlansForProject==='function')resetSchedulePlansForProject();
   if(state.currentView==='runners')refreshRunners(true);
   rememberActiveProject(state.projectFilter);
   if($('#botsView')?.classList.contains('active'))loadBots();
@@ -2543,6 +2553,7 @@ function switchView(name){
       }
     }
   }
+  if(name!=='schedulePlans'&&previous==='schedulePlans'&&typeof spForceCloseSchedulePlanTimeline==='function')spForceCloseSchedulePlanTimeline({restoreRoute:false});
   if(name==='runs'){
     const linkedRun=runRouteId();
     const hashAlreadyRuns=(location.hash||'').replace(/^#\/?/,'').split(/[/?]/)[0]==='runs';
@@ -2555,6 +2566,12 @@ function switchView(name){
   if(name==='issues'){refreshIssues();renderSync();const issueId=new URL(location.href).searchParams.get('issueId');if(issueId)openIssueDetail(issueId)}
 
   if(name==='aiSchedules'){renderScheduleJobs();refreshAISchedules()}
+  if(name==='schedulePlans'&&typeof openSchedulePlansView==='function'){
+    openSchedulePlansView();
+    const timelineRun=schedulePlanTimelineRouteId();
+    if(timelineRun&&typeof spOpenSchedulePlanTimelineByRunId==='function')void spOpenSchedulePlanTimelineByRunId(timelineRun,{fromRoute:true});
+    else if(typeof closeSchedulePlanTimelineForRoute==='function')closeSchedulePlanTimelineForRoute();
+  }
   if(name==='bots')loadBots();
   if(name==='assistant')loadAssistantSettings();
   if(name==='evolution'&&typeof renderEvolutionView==='function')renderEvolutionView();

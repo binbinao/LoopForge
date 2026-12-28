@@ -31,7 +31,7 @@ func TestRunnerNativePreviewStreamsIndependentlyOfWorkspaceControl(t *testing.T)
 	h, owner, _, _, _ := sharedWorkbenchFixture(t)
 	bg := &Background{}
 	engine := engine.New(h.repo, runtime.NewManager(t.TempDir()))
-	platform := httptest.NewServer(newWithNotifications(h.repo, engine, nil, "", "", notification.New(h.repo), bg, nil))
+	platform := httptest.NewServer(newWithNotifications(h.repo, engine, nil, "", "", notification.New(h.repo), bg, nil, nil))
 	t.Cleanup(platform.Close)
 
 	root := t.TempDir()

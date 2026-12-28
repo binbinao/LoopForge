@@ -44,6 +44,7 @@ type deps struct {
 	engine        *engine.Engine
 	sync          *tracker.Service
 	schedule      *schedule.Service
+	planRuns      *schedule.PlanService
 	authClient    *auth.Client
 	knowledgeSvc  *knowledge.Service
 	knowledgeExec *knowledge.Executor
@@ -96,8 +97,9 @@ type Server struct {
 	stream          *streamHandlers   // stream.go
 	runners         *runnersHandlers  // runners.go
 	schedule        *scheduleHandlers // schedule.go（align.go 并入）
-	tokens          *tokenHandlers    // auth_tokens.go
-	syncAPI         *syncHandlers     // tracker.go
+	schedulePlans   *schedulePlansHandlers
+	tokens          *tokenHandlers // auth_tokens.go
+	syncAPI         *syncHandlers  // tracker.go
 	notifications   *notificationHandlers
 	botInteractions *botInteractionHandlers
 	botIdentities   *botIdentityHandlers
@@ -110,7 +112,7 @@ func New(s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, b
 }
 
 func NewWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, basicPass string, notifications *notification.Service) *gin.Engine {
-	return newWithNotifications(s, e, syncSvc, basicUser, basicPass, notifications, nil, nil)
+	return newWithNotifications(s, e, syncSvc, basicUser, basicPass, notifications, nil, nil, nil)
 }
 
 func (b *Background) gate() <-chan struct{} {
@@ -128,11 +130,11 @@ func NewWithNotificationsAndBackground(ctx context.Context, s *repo.Store, e *en
 	router := newWithNotifications(s, e, syncSvc, basicUser, basicPass, notifications, bg, func(h *assistantHandlers, runs *runsHandlers) {
 		h.startSessionJanitor(ctx)
 		h.startAttachmentSweeper(ctx)
-	})
+	}, nil)
 	return router, bg
 }
 
-func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, basicPass string, notifications *notification.Service, bg *Background, startBackground func(*assistantHandlers, *runsHandlers)) *gin.Engine {
+func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, basicPass string, notifications *notification.Service, bg *Background, startBackground func(*assistantHandlers, *runsHandlers), assistantGenerate func(context.Context, string, domain.User) (string, error), planSvcOverride ...*schedule.PlanService) *gin.Engine {
 	knowledgeSvc := knowledge.NewService(s, randomID)
 	knowledgeExec := knowledge.NewExecutor(knowledgeSvc)
 	d := &deps{repo: s, engine: e, sync: syncSvc, authClient: auth.NewClientFromEnv(), knowledgeSvc: knowledgeSvc, knowledgeExec: knowledgeExec, passwordAttempts: newPasswordLimiter()}
@@ -190,6 +192,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		stream:          stream,
 		runners:         &runnersHandlers{deps: d, runnerWaiters: newRunnerWaiterRegistry(), runnerControls: runnerControls, runnerBindCodes: map[string]runnerBindCode{}},
 		schedule:        &scheduleHandlers{deps: d},
+		schedulePlans:   &schedulePlansHandlers{deps: d},
 		tokens:          &tokenHandlers{deps: d},
 		syncAPI:         &syncHandlers{deps: d},
 		know:            &knowledgeHandlers{deps: d, svc: knowledgeSvc, exec: knowledgeExec, legacy: knowledge.NewLegacyService(s, randomID), activity: &knowledgeActivityLog{}},
@@ -215,6 +218,13 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	sched.SetRunDispatcher(api.schedule.dispatchScheduledRun)
 	// deps 由所有领域共享，schedule 服务就绪后回填一次即全局可见。
 	d.schedule = sched
+	var planSvc *schedule.PlanService
+	if len(planSvcOverride) > 0 && planSvcOverride[0] != nil {
+		planSvc = planSvcOverride[0]
+	} else {
+		planSvc = schedule.NewPlanService(s, e, schedulePlanServiceOptions())
+	}
+	d.planRuns = planSvc
 	api.runners.startRunnerSweeper()
 	runAfterGate(bg.gate(), api.evolution.startReplayMonitor)
 	if bg != nil && bg.sopDetectionContext != nil {
@@ -339,11 +349,15 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	})
 
 	api.botIdentities = &botIdentityHandlers{deps: d, publicURL: api.notifications.service.PublicAddress}
-	asst := &assistantHandlers{deps: d, runnerControls: runnerControls, sourceRoot: assistantSourceRoot(), notifications: api.notifications, identities: api.botIdentities, attachmentSweepWake: make(chan struct{}, 1), clarify: stream}
+	asst := &assistantHandlers{deps: d, runnerControls: runnerControls, sourceRoot: assistantSourceRoot(), notifications: api.notifications, identities: api.botIdentities, attachmentSweepWake: make(chan struct{}, 1), clarify: stream, generate: assistantGenerate}
 	e.SelectSOPSandbox = asst.selectSOPSandbox
 	e.GenerateSOPWorkBranch = asst.generateSOPWorkBranch
+	e.ExecuteAssistantTask = asst.ExecuteAssistantTask
 	if schedulerEnabled() {
 		d.schedule.StartAfter(bg.gate())
+		if planSvc != nil {
+			runAfterGate(bg.gate(), func() { planSvc.Start(context.Background()) })
+		}
 		if bg != nil {
 			bg.scheduler = d.schedule
 		}
@@ -694,6 +708,32 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/schedule-jobs/:id/enabled", api.schedule.scheduleJobEnabled)
 	g.GET("/api/schedule-job-executions", api.schedule.scheduleJobExecutions)
 	g.GET("/api/schedule-job-executions/dashboard", api.schedule.scheduleJobExecutionDashboard)
+
+	// --- schedule plans ---
+	g.GET("/api/schedule-plans/preview", api.schedulePlans.previewSchedulePlanTrigger)
+	g.POST("/api/schedule-plans/preview", api.schedulePlans.previewSchedulePlanTrigger)
+	g.GET("/api/schedule-plans", api.schedulePlans.schedulePlans)
+	g.POST("/api/schedule-plans", api.schedulePlans.schedulePlans)
+	g.PUT("/api/schedule-plans", api.schedulePlans.schedulePlans)
+	g.Any("/api/schedule-plans/:id", api.schedulePlans.schedulePlan)
+	g.POST("/api/schedule-plans/:id/enabled", api.schedulePlans.schedulePlanEnabled)
+	g.POST("/api/schedule-plans/:id/archive", api.schedulePlans.archiveSchedulePlan)
+	g.GET("/api/schedule-plans/:id/preview", api.schedulePlans.schedulePlanPreview)
+	g.GET("/api/schedule-plans/:id/usage", api.schedulePlans.schedulePlanUsage)
+	g.GET("/api/schedule-plans/:id/events", api.schedulePlans.schedulePlanEvents)
+	g.GET("/api/schedule-plans/:id/metrics", api.schedulePlans.schedulePlanMetrics)
+	g.GET("/api/schedule-observability/events", api.schedulePlans.schedulerEvents)
+	g.GET("/api/schedule-observability/metrics", api.schedulePlans.schedulerMetrics)
+	g.GET("/api/schedule-plans/:id/runs", api.schedulePlans.schedulePlanRuns)
+	g.POST("/api/schedule-plans/:id/run", api.schedulePlans.triggerSchedulePlan)
+	g.GET("/api/schedule-plans/:id/runs/:runId", api.schedulePlans.schedulePlanRunScoped)
+	g.POST("/api/schedule-plans/:id/runs/:runId/cancel", api.schedulePlans.cancelSchedulePlanRunScoped)
+	g.POST("/api/schedule-plans/:id/runs/:runId/retry", api.schedulePlans.retrySchedulePlanRunScoped)
+	g.GET("/api/schedule-plan-runs/:id", api.schedulePlans.schedulePlanRun)
+	g.GET("/api/schedule-plan-runs/:id/events", api.schedulePlans.schedulePlanRunEvents)
+	g.GET("/api/schedule-plan-runs/:id/metrics", api.schedulePlans.schedulePlanRunMetrics)
+	g.POST("/api/schedule-plan-runs/:id/cancel", api.schedulePlans.cancelSchedulePlanRun)
+	g.POST("/api/schedule-plan-runs/:id/retry", api.schedulePlans.retrySchedulePlanRun)
 
 	// --- runner management plane ---
 	g.GET("/api/runners", api.runners.runners)

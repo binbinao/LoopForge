@@ -179,10 +179,5 @@ func (s *AgentToolSession) projectSecrets() []string {
 }
 
 func maskProjectSecrets(text string, secrets []string) string {
-	for _, value := range secrets {
-		if value != "" {
-			text = strings.ReplaceAll(text, value, "[redacted]")
-		}
-	}
-	return text
+	return domain.RedactSecrets(text, secrets)
 }

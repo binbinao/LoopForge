@@ -47,6 +47,9 @@ type Engine struct {
 	executeRuns    bool
 	draining       bool
 	claimKick      chan struct{}
+	// clock is injectable so timeout, backoff and plan duration tests do not
+	// depend on wall-clock sleeps. Nil means time.Now.
+	clock func() time.Time
 
 	// MergeIntoBranch creates or reuses a Gongfeng MR from source→target and
 	// merges it (merge commit, source branch kept). Scheduled LOOP uses this
@@ -100,8 +103,12 @@ type Engine struct {
 	WorkspaceCheckpointTransport func(context.Context, domain.Run, domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error)
 	SelectSOPSandbox             func(context.Context, SOPSandboxSelection) string
 	GenerateSOPWorkBranch        func(context.Context, SOPWorkBranchRequest) (string, error)
-	ResolveGitCommitIdentity     func(ctx context.Context, userID int64, cred domain.GitHTTPCredentialSecret) (name, email string)
-	maintenanceOnce              sync.Once
+	// ExecuteAssistantTask runs an assistant_task node through the shared
+	// scheduled AI task adapter. The adapter owns sessions, tools, approvals,
+	// credentials and usage; the engine owns node state and retries.
+	ExecuteAssistantTask     func(context.Context, domain.AssistantTaskExecutionRequest) (domain.AssistantTaskExecutionResult, error)
+	ResolveGitCommitIdentity func(ctx context.Context, userID int64, cred domain.GitHTTPCredentialSecret) (name, email string)
+	maintenanceOnce          sync.Once
 }
 
 var ErrExecutionDisabled = errors.New("run execution is disabled on this instance")
@@ -120,6 +127,33 @@ func (e *Engine) ConfigureKnowledge(exec *knowledge.Executor) {
 	e.mu.Lock()
 	e.knowledge = exec
 	e.mu.Unlock()
+}
+
+// SetClock injects the clock used by timeout, retry backoff and plan duration
+// enforcement. Passing nil restores the wall clock.
+func (e *Engine) SetClock(fn func() time.Time) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	e.clock = fn
+	e.mu.Unlock()
+}
+
+func (e *Engine) clockNow() time.Time {
+	e.mu.Lock()
+	fn := e.clock
+	e.mu.Unlock()
+	if fn != nil {
+		return fn().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (e *Engine) hasCustomClock() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.clock != nil
 }
 
 func (e *Engine) knowledgeExecutor() *knowledge.Executor {

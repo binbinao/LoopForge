@@ -122,7 +122,9 @@ func allSucceeded(wf domain.WorkflowDefinition, r domain.Run) bool {
 	successfulSink := false
 	hasOutgoing := map[string]bool{}
 	for _, edge := range wf.Edges {
-		hasOutgoing[edge.Source] = true
+		if domain.EdgeRunsOnSuccess(edge) || domain.EdgeRunsAlways(edge) {
+			hasOutgoing[edge.Source] = true
+		}
 	}
 	for _, definition := range wf.Nodes {
 		n := r.Nodes[definition.ID]
@@ -221,6 +223,10 @@ func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
 func validateNode(workflowID string, n domain.WorkflowNode) error {
 	switch n.Type {
 	case "agent", "approval":
+	case "assistant_task":
+		if err := domain.ValidateAssistantTaskNode(n); err != nil {
+			return err
+		}
 	case "sop":
 		if strings.TrimSpace(n.SOPWorkflowID) == "" {
 			return fmt.Errorf("node %s sopWorkflowId is required", n.ID)
@@ -254,6 +260,15 @@ func validateNode(workflowID string, n domain.WorkflowNode) error {
 	}
 	if n.RetryStrategy != "" && n.RetryStrategy != "targeted_fix" && n.RetryStrategy != "full_redo" {
 		return fmt.Errorf("node %s has invalid retryStrategy %q", n.ID, n.RetryStrategy)
+	}
+	if n.TimeoutSeconds < 0 || n.TimeoutSeconds > 7*24*3600 {
+		return fmt.Errorf("node %s timeoutSeconds must be between 0 and %d", n.ID, 7*24*3600)
+	}
+	if n.TimeoutMinutes < 0 || n.TimeoutMinutes > 7*24*60 {
+		return fmt.Errorf("node %s timeoutMinutes must be between 0 and %d", n.ID, 7*24*60)
+	}
+	if n.RetryBackoffSeconds < 0 || n.RetryBackoffSeconds > 3600 {
+		return fmt.Errorf("node %s retryBackoffSeconds must be between 0 and 3600", n.ID)
 	}
 	if err := validateJoinRule(n); err != nil {
 		return err

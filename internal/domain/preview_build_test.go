@@ -55,6 +55,59 @@ func TestAttachPreviewBuildUsesSelectedExecutor(t *testing.T) {
 	}
 }
 
+func TestAttachPreviewBuildKeepsLegacyAlwaysEdgeSinkSemantics(t *testing.T) {
+	for _, when := range []string{EdgeWhenAlways, EdgeWhenBypass} {
+		wf := WorkflowDefinition{
+			Preview: &PreviewContract{Enabled: true},
+			Nodes: []WorkflowNode{
+				{ID: "impl", Name: "实现", Type: "script"},
+				{ID: "notify", Name: "通知", Type: "script"},
+			},
+			Edges: []WorkflowEdge{{ID: "e1", Source: "impl", Target: "notify", When: when}},
+		}
+		got, err := AttachPreviewBuild(wf)
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		sources := map[string]bool{}
+		for _, edge := range got.Edges {
+			if edge.Target == PreviewBuildNodeID {
+				sources[edge.Source] = true
+			}
+		}
+		if !sources["impl"] || !sources["notify"] {
+			t.Fatalf("%s legacy preview sinks = %v, want impl and notify", when, sources)
+		}
+	}
+}
+
+func TestAttachPreviewBuildUsesAlwaysEdgesOnlyForPlanRuns(t *testing.T) {
+	for _, when := range []string{EdgeWhenAlways, EdgeWhenBypass} {
+		wf := WorkflowDefinition{
+			Preview:            &PreviewContract{Enabled: true},
+			SchedulePlanInputs: &SchedulePlanRunInputs{},
+			Nodes: []WorkflowNode{
+				{ID: "impl", Name: "实现", Type: "script"},
+				{ID: "notify", Name: "通知", Type: "script"},
+			},
+			Edges: []WorkflowEdge{{ID: "e1", Source: "impl", Target: "notify", When: when}},
+		}
+		got, err := AttachPreviewBuild(wf)
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		sources := map[string]bool{}
+		for _, edge := range got.Edges {
+			if edge.Target == PreviewBuildNodeID {
+				sources[edge.Source] = true
+			}
+		}
+		if sources["impl"] || !sources["notify"] {
+			t.Fatalf("%s plan preview sinks = %v, want only notify", when, sources)
+		}
+	}
+}
+
 func TestAttachPreviewBuildPreservesExistingNodeAndDefaultsJoin(t *testing.T) {
 	for _, rule := range []string{"", "all_success", "none_failed_min_one_success"} {
 		wf := WorkflowDefinition{Preview: &PreviewContract{Enabled: true}, Nodes: []WorkflowNode{{ID: PreviewBuildNodeID, JoinRule: rule}}}

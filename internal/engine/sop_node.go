@@ -32,7 +32,9 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		if err == nil {
 			return
 		}
-		if ctx.Err() != nil {
+		if timeoutErr := nodeTimeoutError(ctx); timeoutErr != nil {
+			err = timeoutErr
+		} else if ctx.Err() != nil {
 			return
 		}
 		e.nodeFailedAt(runID, node, attempt, generation, err, nodeRejects(node))
@@ -158,10 +160,13 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		fail(err)
 		return
 	}
+	if nodeTimeoutError(ctx) != nil {
+		return
+	}
 	applied := false
 	err = e.updateRunErr(runID, func(r *domain.Run) {
 		nr := r.Nodes[node.ID]
-		if !shouldCommitNodeOutcome(*r, nr, generation, attempt, true) {
+		if nodeTimeoutError(ctx) != nil || !shouldCommitNodeOutcome(*r, nr, generation, attempt, true) || nr.Attempt != attempt {
 			return
 		}
 		applied = true
@@ -171,6 +176,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		nr.Error = ""
 		nr.Status = "succeeded"
 		nr.FinishedAt = time.Now().UTC()
+		recordNodeAttemptAt(nr, nr.Attempt, "succeeded", nil, false, nr.FinishedAt)
 		e.event(r, node.ID, "node.succeeded", node.Name+lang.Text(" 已完成", " completed"))
 	})
 	if !applied {
@@ -274,8 +280,11 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string, lan
 		select {
 		case <-ctx.Done():
 			// Drain, pause or lease loss: the child is resumed on its own and the
-			// parent re-attaches to it. Only an explicit parent cancel stops it.
-			if parent, ok := e.repo.RunState(parentID); ok && (parent.CancelRequested || parent.Status == "cancelled") {
+			// parent re-attaches to it. An explicit parent cancel or a node timeout
+			// stops the child's underlying work.
+			if nodeTimeoutError(ctx) != nil {
+				_ = e.Cancel(childID)
+			} else if parent, ok := e.repo.RunState(parentID); ok && (parent.CancelRequested || parent.Status == "cancelled") {
 				_ = e.Cancel(childID)
 			}
 			return domain.Run{}, ctx.Err()
