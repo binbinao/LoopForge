@@ -251,27 +251,27 @@ func TestTicket7PlanHTTPRetryExhaustionPreservesAttempts(t *testing.T) {
 
 func TestTicket7PlanHTTPApprovalRejectAndResumeFromPersistedArtifacts(t *testing.T) {
 	const (
-		produceToken = "ticket7-produce-marker"
-		consumeToken = "ticket7-consume-marker"
+		producePrompt = "produce the artifact"
+		consumePrompt = "consume the artifact"
 	)
 	var produceCalls, consumeCalls int32
-	var consumePrompt string
+	var gotConsumePrompt string
 	var consumeMu sync.Mutex
 
 	produceSchema := json.RawMessage(`{"type":"object","required":["answer","marker"],"properties":{"answer":{"type":"string"},"marker":{"type":"string"}}}`)
 	f := newAssistantPlanFixture(t, []domain.WorkflowNode{
-		{ID: "produce", Name: "Produce", Type: "assistant_task", Prompt: produceToken, OutputSchema: produceSchema, MaxAttempts: 1},
+		{ID: "produce", Name: "Produce", Type: "assistant_task", Prompt: producePrompt, OutputSchema: produceSchema, MaxAttempts: 1},
 		{ID: "gate", Name: "Review", Type: "approval", RejectTo: "produce", MaxReworks: 2},
-		{ID: "consume", Name: "Consume", Type: "assistant_task", Prompt: consumeToken + " {{ nodes.produce.outputs.marker }} {{ nodes.produce.artifacts.structured-output }}", OutputSchema: ticket7AnswerSchema(), MaxAttempts: 1},
+		{ID: "consume", Name: "Consume", Type: "assistant_task", Prompt: consumePrompt + " {{ nodes.produce.outputs.marker }} {{ nodes.produce.artifacts.structured-output }}", OutputSchema: ticket7AnswerSchema(), MaxAttempts: 1},
 	}, func(ctx context.Context, prompt string, user domain.User) (string, error) {
 		switch {
-		case strings.Contains(prompt, produceToken):
+		case strings.Contains(prompt, producePrompt):
 			n := atomic.AddInt32(&produceCalls, 1)
 			answer := strings.Repeat(string(rune('A'+int(n)%26)), 70*1024) + fmt.Sprintf("-attempt-%d", n)
 			return fmt.Sprintf(`{"message":"produced","structured_output":{"answer":%q,"marker":%q}}`, answer, fmt.Sprintf("attempt-%d", n)), nil
-		case strings.Contains(prompt, consumeToken):
+		case strings.Contains(prompt, consumePrompt):
 			consumeMu.Lock()
-			consumePrompt = prompt
+			gotConsumePrompt = prompt
 			consumeMu.Unlock()
 			atomic.AddInt32(&consumeCalls, 1)
 			return `{"message":"consumed","structured_output":{"answer":"received"}}`, nil
@@ -280,9 +280,9 @@ func TestTicket7PlanHTTPApprovalRejectAndResumeFromPersistedArtifacts(t *testing
 		}
 	})
 	ticket7SetWorkflow(t, f, []domain.WorkflowNode{
-		{ID: "produce", Name: "Produce", Type: "assistant_task", Prompt: produceToken, OutputSchema: produceSchema, MaxAttempts: 1},
+		{ID: "produce", Name: "Produce", Type: "assistant_task", Prompt: producePrompt, OutputSchema: produceSchema, MaxAttempts: 1},
 		{ID: "gate", Name: "Review", Type: "approval", RejectTo: "produce", MaxReworks: 2},
-		{ID: "consume", Name: "Consume", Type: "assistant_task", Prompt: consumeToken + " {{ nodes.produce.outputs.marker }} {{ nodes.produce.artifacts.structured-output }}", OutputSchema: ticket7AnswerSchema(), MaxAttempts: 1},
+		{ID: "consume", Name: "Consume", Type: "assistant_task", Prompt: consumePrompt + " {{ nodes.produce.outputs.marker }} {{ nodes.produce.artifacts.structured-output }}", OutputSchema: ticket7AnswerSchema(), MaxAttempts: 1},
 	}, []domain.WorkflowEdge{
 		{ID: "e-produce-gate", Source: "produce", Target: "gate", When: "success"},
 		{ID: "e-gate-consume", Source: "gate", Target: "consume", When: "success"},
@@ -328,7 +328,7 @@ func TestTicket7PlanHTTPApprovalRejectAndResumeFromPersistedArtifacts(t *testing
 
 	rejectBody := map[string]any{
 		"nodeId": "gate", "targetId": "produce", "reason": "needs a revision",
-		"context": "add more detail", "idempotencyKey": "reject-ticket7-1",
+		"context": "add more detail", "idempotencyKey": "reject-1",
 	}
 	rec := planRequestAuthed(t, f.server, f.owner, http.MethodPost, "/api/runs/"+ledger.RunID+"/reject", rejectBody)
 	if rec.Code != http.StatusOK {
@@ -350,7 +350,7 @@ func TestTicket7PlanHTTPApprovalRejectAndResumeFromPersistedArtifacts(t *testing
 	}
 	rejected := gate.DecisionHistory[0]
 	if rejected.Action != "reject" || rejected.Reason != "needs a revision" || rejected.Context != "add more detail" ||
-		rejected.TargetID != "produce" || rejected.IdempotencyKey != "reject-ticket7-1" ||
+		rejected.TargetID != "produce" || rejected.IdempotencyKey != "reject-1" ||
 		rejected.Actor.ID != f.owner.ID || rejected.Actor.LoginName != f.owner.LoginName || rejected.At.IsZero() {
 		t.Fatalf("reject decision record = %+v", rejected)
 	}
@@ -374,7 +374,7 @@ func TestTicket7PlanHTTPApprovalRejectAndResumeFromPersistedArtifacts(t *testing
 
 	approveBody := map[string]any{
 		"nodeId": "gate", "reason": "approved after revision", "context": "ship it",
-		"idempotencyKey": "approve-ticket7-1",
+		"idempotencyKey": "approve-1",
 	}
 	rec = planRequestAuthed(t, f.server, f.owner, http.MethodPost, "/api/runs/"+ledger.RunID+"/approve", approveBody)
 	if rec.Code != http.StatusOK {
@@ -394,7 +394,7 @@ func TestTicket7PlanHTTPApprovalRejectAndResumeFromPersistedArtifacts(t *testing
 	}
 	approved := *gate.Decision
 	if approved.Action != "approve" || approved.Reason != "approved after revision" || approved.Context != "ship it" ||
-		approved.IdempotencyKey != "approve-ticket7-1" || approved.Actor.ID != f.owner.ID ||
+		approved.IdempotencyKey != "approve-1" || approved.Actor.ID != f.owner.ID ||
 		approved.Actor.LoginName != f.owner.LoginName || approved.At.IsZero() {
 		t.Fatalf("approve decision record = %+v", approved)
 	}
@@ -405,7 +405,7 @@ func TestTicket7PlanHTTPApprovalRejectAndResumeFromPersistedArtifacts(t *testing
 		t.Fatalf("produce/consume calls = %d/%d, want 2/1", atomic.LoadInt32(&produceCalls), atomic.LoadInt32(&consumeCalls))
 	}
 	consumeMu.Lock()
-	gotPrompt := consumePrompt
+	gotPrompt := gotConsumePrompt
 	consumeMu.Unlock()
 	if !strings.Contains(gotPrompt, "attempt-2") || strings.Contains(gotPrompt, "attempt-1") ||
 		!strings.Contains(gotPrompt, ".agentflow/inputs/produce/structured-output.json") {
