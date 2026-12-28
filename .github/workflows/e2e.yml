@@ -22,10 +22,6 @@ jobs:
     name: e2e (${{ matrix.os }}, python ${{ matrix.python-version }}, node ${{ matrix.node-version }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    # Hosted macOS jobs can be cancelled before starting when GitHub's Mac pool
-    # is saturated, failing the required check without running any code. Run
-    # macOS e2e manually through workflow_dispatch until capacity is reliable.
-    if: ${{ github.event_name == 'workflow_dispatch' || matrix.os != 'macos-15-intel' }}
     strategy:
       fail-fast: false
       matrix:
@@ -34,8 +30,6 @@ jobs:
           - {os: ubuntu-24.04, python-version: "3.8", node-version: "22"}
           - {os: ubuntu-latest, python-version: "3.12", node-version: "22"}
           - {os: ubuntu-latest, python-version: "3.12", node-version: "20"}
-          # Intel macOS runners are far less likely to sit in the queue than macos-latest during peak hours.
-          - {os: macos-15-intel, python-version: "3.12", node-version: "22"}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v5.6.0
@@ -44,6 +38,27 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: ${{ matrix.node-version }}
+      - run: python3 -m pip install pyyaml==6.0.3
+      - name: Run E2E suite (packaged CLI, fake host Agent, no API keys)
+        run: bash scripts/e2e.sh
+
+  # Hosted macOS jobs can be cancelled before starting when GitHub's Mac pool
+  # is saturated, failing the required check without running any code. Run
+  # macOS e2e manually through workflow_dispatch until capacity is reliable.
+  # Intel macOS runners are far less likely to sit in the queue than macos-latest.
+  e2e-macos:
+    name: e2e (macos-15-intel, python 3.12, node 22)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
       - run: python3 -m pip install pyyaml==6.0.3
       - name: Run E2E suite (packaged CLI, fake host Agent, no API keys)
         run: bash scripts/e2e.sh
