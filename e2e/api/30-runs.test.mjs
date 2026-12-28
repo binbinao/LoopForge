@@ -114,7 +114,7 @@ test('failed script: retry from the node succeeds on the second attempt', {
   const { id } = await startRun(wf);
   let run = await waitRun(id, r => r.status === 'failed', { label: 'failed' });
   assert.equal(nodeStatus(run, 'flaky'), 'failed');
-  assert.equal(nodeStatus(run, 'after'), 'pending');
+  assert.equal(nodeStatus(run, 'after'), 'skipped');
   assert.match(nodeOf(run, 'flaky').error || '', /exit status 3/);
 
   await post(`/api/runs/${id}/retry`, { nodeId: 'flaky', reason: 'e2e 重试' });
