@@ -307,8 +307,8 @@ func assertArtifactCommitFailed(t *testing.T, run domain.Run, cause string) {
 	if node.GateResult == nil || node.GateResult.Decision != "pass" {
 		t.Fatal("expected the agent to pass its gate before the artifact write failed")
 	}
-	if run.Nodes["approval"].Status != "pending" || len(run.Artifacts) != 0 || planPublished(run) {
-		t.Fatalf("rejected write advanced the run or published an artifact: approval=%s artifacts=%d plan published=%t", run.Nodes["approval"].Status, len(run.Artifacts), planPublished(run))
+	if approval := run.Nodes["approval"]; approval.Status != "skipped" || approval.BlockedBy != "writing-plans" || run.RootCauseNodeID != "writing-plans" || len(run.Artifacts) != 0 || planPublished(run) {
+		t.Fatalf("rejected write advanced the run or published an artifact: approval=%s blockedBy=%s rootCause=%s artifacts=%d plan published=%t", approval.Status, approval.BlockedBy, run.RootCauseNodeID, len(run.Artifacts), planPublished(run))
 	}
 	if !slices.ContainsFunc(run.Events, func(event domain.RunEvent) bool {
 		return event.NodeID == "writing-plans" && event.Type == "node.failed" && strings.Contains(event.Message, cause)

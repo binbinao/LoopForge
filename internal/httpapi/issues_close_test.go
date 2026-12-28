@@ -189,6 +189,7 @@ func TestCloseIssueRejectsActiveWork(t *testing.T) {
 // the list endpoint may have used the 2s sync window moments earlier. Closing
 // must still see the settled run instead of answering 409.
 func TestCloseIssueSeesRunThatJustSucceeded(t *testing.T) {
+	t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "false")
 	st, err := repo.OpenTest()
 	if err != nil {
 		t.Fatal(err)
@@ -218,6 +219,7 @@ func TestCloseIssueSeesRunThatJustSucceeded(t *testing.T) {
 // Deleting right after the run was cancelled must not wait for a list call to
 // sync the Task: the run is settled, so the requirement is deletable.
 func TestDeleteIssueSeesRunThatWasJustCancelled(t *testing.T) {
+	t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "false")
 	st, err := repo.OpenTest()
 	if err != nil {
 		t.Fatal(err)

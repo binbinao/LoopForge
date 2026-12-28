@@ -350,6 +350,17 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 			return fmt.Errorf(lang.Text("节点 %s 尚无有效路由决策，请重试节点而不是手动通过", "Step %s has no valid routing decision yet. Retry the step instead of passing it manually."), nodeID)
 		}
 	}
+	reset := descendants(wf, nodeID)
+	for id := range reset {
+		nr := r.Nodes[id]
+		if nr == nil || nr.Status != "skipped" || nr.BlockedBy == "" {
+			continue
+		}
+		nr.Status = "pending"
+		nr.SkipReason, nr.BlockedBy = "", ""
+		nr.FinishedAt = time.Time{}
+	}
+	domain.SyncRunFailureSummary(wf, &r)
 	n.Status = "succeeded"
 	n.FinishedAt = time.Now().UTC()
 	passedMsg := lang.Text("人工跳过脚本，继续下游", "Manually passed script to continue downstream")

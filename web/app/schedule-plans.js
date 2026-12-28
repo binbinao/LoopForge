@@ -7,21 +7,21 @@ const SP_DEFAULT_TIMEOUT_MINUTES=30;
 const SP_PLAN_PAGE_SIZE=50;
 const SP_RUN_PAGE_SIZE=50;
 const SP_CONCURRENCY_POLICIES={
-  skip:'跳过重叠运行',
-  queue:'排队等待',
-  cancel_previous:'取消上一次运行',
+  skip:lfT('跳过重叠运行','Skip overlapping runs'),
+  queue:lfT('排队等待','Queue and wait'),
+  cancel_previous:lfT('取消上一次运行','Cancel previous run'),
 };
 const SP_RUN_STATUSES={
-  pending:{label:'等待调度',tone:'info'},
-  running:{label:'运行中',tone:'info'},
-  waiting_approval:{label:'待确认',tone:'warn'},
-  retrying:{label:'重试中',tone:'warn'},
-  queued:{label:'排队中',tone:'info'},
-  cancelling:{label:'取消中',tone:'warn'},
-  succeeded:{label:'成功',tone:'success'},
-  failed:{label:'失败',tone:'error'},
-  cancelled:{label:'已取消',tone:'neutral'},
-  skipped:{label:'已跳过',tone:'warn'},
+  pending:{label:lfT('等待调度','Waiting to be scheduled'),tone:'info'},
+  running:{label:lfT('运行中','Running'),tone:'info'},
+  waiting_approval:{label:lfT('待确认','Awaiting approval'),tone:'warn'},
+  retrying:{label:lfT('重试中','Retrying'),tone:'warn'},
+  queued:{label:lfT('排队中','Queued'),tone:'info'},
+  cancelling:{label:lfT('取消中','Cancelling'),tone:'warn'},
+  succeeded:{label:lfT('成功','Succeeded'),tone:'success'},
+  failed:{label:lfT('失败','Failed'),tone:'error'},
+  cancelled:{label:lfT('已取消','Cancelled'),tone:'neutral'},
+  skipped:{label:lfT('已跳过','Skipped'),tone:'warn'},
 };
 const SP_TERMINAL_RUN_STATUSES=new Set(['succeeded','failed','cancelled','skipped']);
 
@@ -79,7 +79,7 @@ function spQueryAll(selector,root){return typeof document!=='undefined'?Array.fr
 function spApiError(err){
   if(!err)return '';
   if(typeof err==='string')return err;
-  return String(err.message||'请求失败');
+  return String(err.message||lfT('请求失败','Request failed'));
 }
 function spIsForbidden(err){
   if(!err)return false;
@@ -124,7 +124,7 @@ function spFormatTime(value){
   const d=value instanceof Date?value:new Date(value);
   if(Number.isNaN(d.getTime())||d.getUTCFullYear()<=1970)return '—';
   try{
-    return new Intl.DateTimeFormat('zh-CN',{timeZone:SP_TIMEZONE,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(d);
+    return new Intl.DateTimeFormat(lfT('zh-CN','en-US'),{timeZone:SP_TIMEZONE,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(d);
   }catch(_){
     return d.toLocaleString();
   }
@@ -132,41 +132,43 @@ function spFormatTime(value){
 function spFormatInterval(sec){
   const s=Math.floor(Number(sec)||0);
   if(s<=0)return '—';
-  if(s%86400===0)return `每 ${s/86400} 天`;
-  if(s%3600===0)return `每 ${s/3600} 小时`;
-  if(s%60===0)return `每 ${s/60} 分钟`;
-  return `每 ${s} 秒`;
+  if(s%86400===0){const n=s/86400;return lfT(`每 ${n} 天`,`Every ${n} day${n===1?'':'s'}`);}
+  if(s%3600===0){const n=s/3600;return lfT(`每 ${n} 小时`,`Every ${n} hour${n===1?'':'s'}`);}
+  if(s%60===0){const n=s/60;return lfT(`每 ${n} 分钟`,`Every ${n} minute${n===1?'':'s'}`);}
+  return lfT(`每 ${s} 秒`,`Every ${s} second${s===1?'':'s'}`);
 }
 function spPlanStatus(plan){
-  if(plan&&plan.archivedAt)return {key:'archived',label:'已归档',tone:'warn'};
-  if(plan&&plan.enabled)return {key:'enabled',label:'已启用',tone:'success'};
-  return {key:'disabled',label:'已禁用',tone:'neutral'};
+  if(plan&&plan.archivedAt)return {key:'archived',label:lfT('已归档','Archived'),tone:'warn'};
+  if(plan&&plan.enabled)return {key:'enabled',label:lfT('已启用','Enabled'),tone:'success'};
+  return {key:'disabled',label:lfT('已禁用','Disabled'),tone:'neutral'};
 }
 function spPlanWorkflowName(plan){
-  return String(plan?.workflowSnapshot?.name||plan?.workflowName||plan?.workflowId||'未绑定 LOOP');
+  return String(plan?.workflowSnapshot?.name||plan?.workflowName||plan?.workflowId||lfT('未绑定 LOOP','No LOOP bound'));
 }
 function spTriggerLabel(plan){
   if(plan&&String(plan.cron||'').trim())return `Cron ${String(plan.cron).trim()}`;
   if(plan&&Number(plan.intervalSec)>0)return spFormatInterval(plan.intervalSec);
-  return '未设置触发';
+  return lfT('未设置触发','No trigger configured');
 }
 function spConcurrencyLabel(plan){
   const policy=String(plan?.concurrencyPolicy||'skip');
-  return `${SP_CONCURRENCY_POLICIES[policy]||policy} · 最多 ${Number(plan?.maxConcurrent)||SP_DEFAULT_MAX_CONCURRENT} 个 · 超时 ${Number(plan?.timeoutMinutes)||SP_DEFAULT_TIMEOUT_MINUTES} 分钟`;
+  const maxConcurrent=Number(plan?.maxConcurrent)||SP_DEFAULT_MAX_CONCURRENT;
+  const timeoutMinutes=Number(plan?.timeoutMinutes)||SP_DEFAULT_TIMEOUT_MINUTES;
+  return lfT(`${SP_CONCURRENCY_POLICIES[policy]||policy} · 最多 ${maxConcurrent} 个 · 超时 ${timeoutMinutes} 分钟`,`${SP_CONCURRENCY_POLICIES[policy]||policy} · max ${maxConcurrent} · timeout ${timeoutMinutes} min`);
 }
 function spWorkflowRev(w){
   if(!w)return 0;
   return Number(w.publishedRevision)||Number(w.revision)||Number(w.version)||0;
 }
 function spWorkflowSnapshotSummary(w){
-  if(!w)return '未选择 LOOP';
+  if(!w)return lfT('未选择 LOOP','No LOOP selected');
   const bits=[];
   const version=Number(w.version)||0;
   const revision=Number(w.publishedRevision)||Number(w.revision)||0;
   if(version)bits.push(`v${version}`);
   if(revision)bits.push(`r${revision}`);
-  if(Array.isArray(w.nodes))bits.push(`${w.nodes.length} 个节点`);
-  return `${String(w.name||w.id||'未命名 LOOP')}${bits.length?`（${bits.join(' · ')}）`:''}`;
+  if(Array.isArray(w.nodes)){const n=w.nodes.length;bits.push(lfT(`${n} 个节点`,`${n} node${n===1?'':'s'}`));}
+  return `${String(w.name||w.id||lfT('未命名 LOOP','Unnamed LOOP'))}${bits.length?lfT(`（${bits.join(' · ')}）`,` (${bits.join(' · ')})`):''}`;
 }
 function spWorkflowSnapshotLabel(plan){
   const snap=plan?.workflowSnapshot||{};
@@ -175,8 +177,8 @@ function spWorkflowSnapshotLabel(plan){
   const revision=Number(plan?.workflowRevision||snap.publishedRevision||snap.revision)||0;
   if(version)bits.push(`v${version}`);
   if(revision)bits.push(`r${revision}`);
-  if(Array.isArray(snap.nodes))bits.push(`${snap.nodes.length} 个节点`);
-  return bits.length?`快照 ${bits.join(' · ')}`:'快照';
+  if(Array.isArray(snap.nodes)){const n=snap.nodes.length;bits.push(lfT(`${n} 个节点`,`${n} node${n===1?'':'s'}`));}
+  return bits.length?lfT(`快照 ${bits.join(' · ')}`,`Snapshot ${bits.join(' · ')}`):lfT('快照','Snapshot');
 }
 function spWorkflowLatestLabel(w){
   if(!w)return '';
@@ -193,15 +195,15 @@ function spBadge(label,tone){
 function spPlanRunStatus(status){
   const key=String(status||'');
   const info=SP_RUN_STATUSES[key];
-  return info?{key,label:info.label,tone:info.tone}:{key,label:key||'未知状态',tone:'neutral'};
+  return info?{key,label:info.label,tone:info.tone}:{key,label:key||lfT('未知状态','Unknown status'),tone:'neutral'};
 }
 function spRunTerminal(status){
   return SP_TERMINAL_RUN_STATUSES.has(String(status||''));
 }
 function spRunOriginLabel(run){
   const origin=String(run?.triggerOrigin||'');
-  if(origin==='manual_run')return '手动运行';
-  if(origin==='timer')return '定时触发';
+  if(origin==='manual_run')return lfT('手动运行','Manual run');
+  if(origin==='timer')return lfT('定时触发','Scheduled');
   return origin||'—';
 }
 function spRunReason(run){
@@ -209,28 +211,28 @@ function spRunReason(run){
   const parts=[];
   const error=String(run.error||'').trim();
   if(error)parts.push(error);
-  if(run.rootCauseNodeId)parts.push(`失败/阻塞节点：${run.rootCauseNodeId}`);
-  else if(Array.isArray(run.blockedNodeIds)&&run.blockedNodeIds.length)parts.push(`阻塞节点：${run.blockedNodeIds.join('、')}`);
+  if(run.rootCauseNodeId)parts.push(lfT(`失败/阻塞节点：${run.rootCauseNodeId}`,`Failed/blocked node: ${run.rootCauseNodeId}`));
+  else if(Array.isArray(run.blockedNodeIds)&&run.blockedNodeIds.length)parts.push(lfT(`阻塞节点：${run.blockedNodeIds.join('、')}`,`Blocked nodes: ${run.blockedNodeIds.join(', ')}`));
   const skip=String(run.skipReason||'');
-  if(skip)parts.push(skip==='missed_grace'?'错过宽限窗口，已跳过':skip==='max_concurrent'?'达到并发上限，已跳过':`跳过原因：${skip}`);
+  if(skip)parts.push(skip==='missed_grace'?lfT('错过宽限窗口，已跳过','Missed the grace window; skipped'):skip==='max_concurrent'?lfT('达到并发上限，已跳过','Concurrency limit reached; skipped'):lfT(`跳过原因：${skip}`,`Skip reason: ${skip}`));
   const queue=String(run.queueReason||'');
-  if(queue)parts.push(queue==='max_concurrent'?'达到并发上限，已排队':`排队原因：${queue}`);
-  if(!parts.length&&String(run.status||'')==='cancelled')parts.push('运行已取消');
-  return parts.join('；');
+  if(queue)parts.push(queue==='max_concurrent'?lfT('达到并发上限，已排队','Concurrency limit reached; queued'):lfT(`排队原因：${queue}`,`Queue reason: ${queue}`));
+  if(!parts.length&&String(run.status||'')==='cancelled')parts.push(lfT('运行已取消','Run cancelled'));
+  return parts.join(lfT('；','; '));
 }
 
 function spRenderState(kind,opts={}){
   if(kind==='loading'){
-    return `<div class="sp-state-card is-loading" role="status"><span class="sp-spinner" aria-hidden="true"></span><div><b>${escapeHTML(opts.title||'正在加载…')}</b>${opts.message?`<p>${escapeHTML(opts.message)}</p>`:''}</div></div>`;
+    return `<div class="sp-state-card is-loading" role="status"><span class="sp-spinner" aria-hidden="true"></span><div><b>${escapeHTML(opts.title||lfT('正在加载…','Loading…'))}</b>${opts.message?`<p>${escapeHTML(opts.message)}</p>`:''}</div></div>`;
   }
   if(kind==='forbidden'){
-    return `<div class="sp-state-card is-forbidden" role="alert"><b>${escapeHTML(opts.title||'没有权限')}</b><p>${escapeHTML(opts.message||'当前账号无权访问该内容。')}</p>${opts.actionHtml||''}</div>`;
+    return `<div class="sp-state-card is-forbidden" role="alert"><b>${escapeHTML(opts.title||lfT('没有权限','No permission'))}</b><p>${escapeHTML(opts.message||lfT('当前账号无权访问该内容。','This account cannot access this content.'))}</p>${opts.actionHtml||''}</div>`;
   }
   if(kind==='error'){
-    return `<div class="sp-state-card is-error" role="alert"><b>${escapeHTML(opts.title||'加载失败')}</b><p>${escapeHTML(opts.message||'请求失败，请稍后重试。')}</p>${opts.actionHtml||''}</div>`;
+    return `<div class="sp-state-card is-error" role="alert"><b>${escapeHTML(opts.title||lfT('加载失败','Failed to load'))}</b><p>${escapeHTML(opts.message||lfT('请求失败，请稍后重试。','Request failed. Try again later.'))}</p>${opts.actionHtml||''}</div>`;
   }
   if(kind==='empty'){
-    return `<div class="sp-state-card is-empty"><b>${escapeHTML(opts.title||'暂无内容')}</b><p>${escapeHTML(opts.message||'')}</p>${opts.actionHtml||''}</div>`;
+    return `<div class="sp-state-card is-empty"><b>${escapeHTML(opts.title||lfT('暂无内容','Nothing here'))}</b><p>${escapeHTML(opts.message||'')}</p>${opts.actionHtml||''}</div>`;
   }
   return '';
 }
@@ -244,21 +246,21 @@ function spRenderSnapshotPreviewHTML(plan,selectedWorkflow){
   const selected=selectedWorkflow||null;
   const parts=[];
   if(snap){
-    parts.push(`<p class="sp-snapshot-line"><b>当前冻结快照：</b>${escapeHTML(spWorkflowSnapshotSummary(snap))}${plan&&plan.updatedAt?` <span class="sp-muted">（${escapeHTML(spFormatTime(plan.updatedAt))}）</span>`:''}</p>`);
+    parts.push(`<p class="sp-snapshot-line"><b>${lfT('当前冻结快照：','Current frozen snapshot:')}</b>${escapeHTML(spWorkflowSnapshotSummary(snap))}${plan&&plan.updatedAt?` <span class="sp-muted">${lfT(`（${escapeHTML(spFormatTime(plan.updatedAt))}）`,` (${escapeHTML(spFormatTime(plan.updatedAt))})`)}</span>`:''}</p>`);
     if(selected&&(!plan.workflowId||selected.id===plan.workflowId)){
       const latest=spWorkflowRev(selected);
       const frozen=spWorkflowRev(snap);
       if(latest&&frozen&&latest!==frozen){
-        parts.push('<p class="sp-hint sp-warn-text">所选 LOOP 已有更新版本；勾选“保存时刷新工作流快照”才会采用最新已发布定义，否则继续使用当前冻结快照。</p>');
+        parts.push(`<p class="sp-hint sp-warn-text">${lfT('所选 LOOP 已有更新版本；勾选“保存时刷新工作流快照”才会采用最新已发布定义，否则继续使用当前冻结快照。','The selected LOOP has a newer version; check “Refresh workflow snapshot on save” to use the latest published definition, otherwise the current frozen snapshot stays in use.')}</p>`);
       }
     }
     if(plan.workflowId&&selected&&selected.id!==plan.workflowId){
-      parts.push('<p class="sp-hint sp-warn-text">已切换 LOOP：保存时会重新冻结所选 LOOP 的已发布定义快照。</p>');
+      parts.push(`<p class="sp-hint sp-warn-text">${lfT('已切换 LOOP：保存时会重新冻结所选 LOOP 的已发布定义快照。','LOOP changed: saving will freeze a new snapshot of the selected LOOP’s published definition.')}</p>`);
     }
   }else if(selected){
-    parts.push(`<p class="sp-snapshot-line"><b>将绑定：</b>${escapeHTML(spWorkflowSnapshotSummary(selected))}</p><p class="sp-hint">保存时会冻结该 LOOP 当前的已发布定义；之后修改 LOOP 不会影响此计划，除非编辑时刷新快照。</p>`);
+    parts.push(`<p class="sp-snapshot-line"><b>${lfT('将绑定：','Will bind:')}</b>${escapeHTML(spWorkflowSnapshotSummary(selected))}</p><p class="sp-hint">${lfT('保存时会冻结该 LOOP 当前的已发布定义；之后修改 LOOP 不会影响此计划，除非编辑时刷新快照。','Saving will freeze this LOOP’s current published definition; later LOOP changes will not affect this plan unless the snapshot is refreshed while editing.')}</p>`);
   }else{
-    parts.push('<p class="sp-hint">选择一个已发布的 LOOP 查看将冻结的定义快照。</p>');
+    parts.push(`<p class="sp-hint">${lfT('选择一个已发布的 LOOP 查看将冻结的定义快照。','Select a published LOOP to preview the definition snapshot that will be frozen.')}</p>`);
   }
   return parts.join('');
 }
@@ -273,33 +275,33 @@ function spNormalizeSecretRef(raw){
 }
 function spValidateCronExpr(expr){
   const raw=String(expr??'').trim();
-  if(!raw)return 'Cron 表达式必填';
+  if(!raw)return lfT('Cron 表达式必填','Cron expression is required');
   const fields=raw.split(/\s+/);
-  if(fields.length!==5)return 'Cron 表达式需为 5 段（分 时 日 月 周），例如 0 9 * * 1-5';
+  if(fields.length!==5)return lfT('Cron 表达式需为 5 段（分 时 日 月 周），例如 0 9 * * 1-5','Cron expression must have 5 fields (minute hour day month weekday), e.g. 0 9 * * 1-5');
   const ranges=[[0,59],[0,23],[1,31],[1,12],[0,7]];
-  const names=['分钟','小时','日','月','周'];
+  const names=['分钟','小时','日','月','周'].map((zh,i)=>lfT(zh,['minute','hour','day','month','weekday'][i]));
   for(let i=0;i<5;i++){
     const field=fields[i];
     const [min,max]=ranges[i];
-    if(!/^[0-9*/,\-]+$/.test(field))return `Cron ${names[i]}段格式无效`;
+    if(!/^[0-9*/,\-]+$/.test(field))return lfT(`Cron ${names[i]}段格式无效`,`Invalid Cron ${names[i]} field`);
     for(const part of field.split(',')){
-      if(!part)return `Cron ${names[i]}段格式无效`;
+      if(!part)return lfT(`Cron ${names[i]}段格式无效`,`Invalid Cron ${names[i]} field`);
       const slash=part.split('/');
-      if(slash.length>2)return `Cron ${names[i]}段格式无效`;
+      if(slash.length>2)return lfT(`Cron ${names[i]}段格式无效`,`Invalid Cron ${names[i]} field`);
       const range=slash[0];
       if(slash.length===2){
-        if(!/^\d+$/.test(slash[1])||Number(slash[1])<=0)return `Cron ${names[i]}段步长无效`;
+        if(!/^\d+$/.test(slash[1])||Number(slash[1])<=0)return lfT(`Cron ${names[i]}段步长无效`,`Invalid Cron ${names[i]} step`);
       }
       if(range==='*')continue;
       if(range.includes('-')){
         const bounds=range.split('-');
-        if(bounds.length!==2||!/^\d+$/.test(bounds[0])||!/^\d+$/.test(bounds[1]))return `Cron ${names[i]}段范围无效`;
+        if(bounds.length!==2||!/^\d+$/.test(bounds[0])||!/^\d+$/.test(bounds[1]))return lfT(`Cron ${names[i]}段范围无效`,`Invalid Cron ${names[i]} range`);
         const a=Number(bounds[0]),b=Number(bounds[1]);
-        if(a<min||b>max||a>b)return `Cron ${names[i]}段范围超出 ${min}–${max}`;
+        if(a<min||b>max||a>b)return lfT(`Cron ${names[i]}段范围超出 ${min}–${max}`,`Cron ${names[i]} range exceeds ${min}–${max}`);
       }else{
-        if(!/^\d+$/.test(range))return `Cron ${names[i]}段格式无效`;
+        if(!/^\d+$/.test(range))return lfT(`Cron ${names[i]}段格式无效`,`Invalid Cron ${names[i]} field`);
         const n=Number(range);
-        if(n<min||n>max)return `Cron ${names[i]}段数值超出 ${min}–${max}`;
+        if(n<min||n>max)return lfT(`Cron ${names[i]}段数值超出 ${min}–${max}`,`Cron ${names[i]} value exceeds ${min}–${max}`);
       }
     }
   }
@@ -351,63 +353,63 @@ function spValidatePlanPayload(payload,opts={}){
   const errors=[];
   if(!existing){
     const projectId=String(p.projectId||'').trim();
-    if(!projectId)errors.push('所属项目必填');
+    if(!projectId)errors.push(lfT('所属项目必填','Project is required'));
   }
   const name=String(p.name||'').trim();
-  if(!name)errors.push('计划名称必填');
-  else if(spByteLength(name)>255)errors.push('计划名称最多 255 字节');
-  if(spByteLength(String(p.description||'').trim())>2000)errors.push('计划描述最多 2000 字节');
-  if(!String(p.workflowId||'').trim())errors.push('必须选择已发布的 LOOP');
+  if(!name)errors.push(lfT('计划名称必填','Plan name is required'));
+  else if(spByteLength(name)>255)errors.push(lfT('计划名称最多 255 字节','Plan name can be at most 255 bytes'));
+  if(spByteLength(String(p.description||'').trim())>2000)errors.push(lfT('计划描述最多 2000 字节','Plan description can be at most 2000 bytes'));
+  if(!String(p.workflowId||'').trim())errors.push(lfT('必须选择已发布的 LOOP','Select a published LOOP'));
   const cron=String(p.cron||'').trim();
   const interval=Number(p.intervalSec)||0;
-  if(cron&&interval!==0)errors.push('Cron 表达式和触发间隔只能设置一个');
-  else if(!cron&&interval===0)errors.push('必须设置 Cron 表达式或触发间隔');
+  if(cron&&interval!==0)errors.push(lfT('Cron 表达式和触发间隔只能设置一个','Set either a Cron expression or a trigger interval, not both'));
+  else if(!cron&&interval===0)errors.push(lfT('必须设置 Cron 表达式或触发间隔','Set a Cron expression or a trigger interval'));
   else if(interval!==0){
-    if(interval<SP_MIN_INTERVAL_SEC)errors.push(`触发间隔至少 ${SP_MIN_INTERVAL_SEC} 秒`);
-    else if(interval>SP_MAX_INTERVAL_SEC)errors.push(`触发间隔不能超过 ${SP_MAX_INTERVAL_SEC} 秒`);
+    if(interval<SP_MIN_INTERVAL_SEC)errors.push(lfT(`触发间隔至少 ${SP_MIN_INTERVAL_SEC} 秒`,`Trigger interval must be at least ${SP_MIN_INTERVAL_SEC} seconds`));
+    else if(interval>SP_MAX_INTERVAL_SEC)errors.push(lfT(`触发间隔不能超过 ${SP_MAX_INTERVAL_SEC} 秒`,`Trigger interval cannot exceed ${SP_MAX_INTERVAL_SEC} seconds`));
   }
   if(cron){const cronError=spValidateCronExpr(cron);if(cronError)errors.push(cronError)}
-  if(p.timezone&&String(p.timezone).trim()&&String(p.timezone).trim()!==SP_TIMEZONE)errors.push(`计划时区仅支持 ${SP_TIMEZONE}`);
+  if(p.timezone&&String(p.timezone).trim()&&String(p.timezone).trim()!==SP_TIMEZONE)errors.push(lfT(`计划时区仅支持 ${SP_TIMEZONE}`,`Plan timezone must be ${SP_TIMEZONE}`));
   const params=Array.isArray(p.parameters)?p.parameters:[];
-  if(params.length>50)errors.push('计划参数数量最多 50 个');
+  if(params.length>50)errors.push(lfT('计划参数数量最多 50 个','A plan can have at most 50 parameters'));
   const known=new Set();
   params.forEach((param,index)=>{
     const name=String(param?.name||'').trim();
     const label=String(param?.label||'').trim();
     const type=String(param?.type||'string').trim().toLowerCase()||'string';
     const secret=!!param?.secret||!!String(param?.secretRef||'').trim();
-    const where=name?`参数 ${name}`:`第 ${index+1} 个参数`;
-    if(!/^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(name)||known.has(name))errors.push(`${where}：参数名必须唯一，以字母开头，只能包含字母、数字或下划线（最长 32）`);
-    if(label&&spByteLength(label)>120)errors.push(`参数 ${name||index+1} 的显示名称不能超过 120 字节`);
-    if(!['string','integer','number','boolean'].includes(type))errors.push(`参数 ${name||index+1} 的类型无效`);
+    const where=name?lfT(`参数 ${name}`,`Parameter ${name}`):lfT(`第 ${index+1} 个参数`,`Parameter ${index+1}`);
+    if(!/^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(name)||known.has(name))errors.push(lfT(`${where}：参数名必须唯一，以字母开头，只能包含字母、数字或下划线（最长 32）`,`${where}: name must be unique, start with a letter, and contain only letters, digits, or underscores (max 32)`));
+    if(label&&spByteLength(label)>120)errors.push(lfT(`参数 ${name||index+1} 的显示名称不能超过 120 字节`,`Parameter ${name||index+1} display name can be at most 120 bytes`));
+    if(!['string','integer','number','boolean'].includes(type))errors.push(lfT(`参数 ${name||index+1} 的类型无效`,`Parameter ${name||index+1} has an invalid type`));
     known.add(name);
     if(secret){
-      if(type!=='string')errors.push(`秘密${where}的类型必须为 string`);
+      if(type!=='string')errors.push(lfT(`秘密${where}的类型必须为 string`,`Secret ${where} must have type string`));
       const rawRef=String(param?.secretRef||'').trim();
       if(!rawRef){
-        errors.push(`秘密${where}必须提供秘密引用，不能填写明文默认值`);
+        errors.push(lfT(`秘密${where}必须提供秘密引用，不能填写明文默认值`,`Secret ${where} must have a secret reference and cannot have a plaintext default`));
       }else{
         const normalized=spNormalizeSecretRef(rawRef);
-        if(!normalized)errors.push(`${where} 的秘密引用格式无效`);
+        if(!normalized)errors.push(lfT(`${where} 的秘密引用格式无效`,`${where} has an invalid secret reference format`));
         const def=String(param?.default||'').trim();
-        if(def&&normalized&&def!==normalized&&def!==rawRef)errors.push(`${where}是秘密参数，不能填写明文默认值`);
+        if(def&&normalized&&def!==normalized&&def!==rawRef)errors.push(lfT(`${where}是秘密参数，不能填写明文默认值`,`${where} is secret and cannot have a plaintext default`));
       }
     }else if(type&&String(param?.default||'').trim()){
       const def=String(param.default).trim();
-      if(type==='boolean'&&!['true','false'].includes(def.toLowerCase()))errors.push(`参数 ${name||index+1} 的默认值必须为 true 或 false`);
-      if(type==='integer'&&!/^-?\d+$/.test(def))errors.push(`参数 ${name||index+1} 的默认值必须为整数`);
-      if(type==='number'&&Number.isNaN(Number(def)))errors.push(`参数 ${name||index+1} 的默认值必须为数字`);
+      if(type==='boolean'&&!['true','false'].includes(def.toLowerCase()))errors.push(lfT(`参数 ${name||index+1} 的默认值必须为 true 或 false`,`Parameter ${name||index+1} default must be true or false`));
+      if(type==='integer'&&!/^-?\d+$/.test(def))errors.push(lfT(`参数 ${name||index+1} 的默认值必须为整数`,`Parameter ${name||index+1} default must be an integer`));
+      if(type==='number'&&Number.isNaN(Number(def)))errors.push(lfT(`参数 ${name||index+1} 的默认值必须为数字`,`Parameter ${name||index+1} default must be a number`));
     }
   });
   if(!['skip','queue','cancel_previous'].includes(String(p.concurrencyPolicy||''))){
-    errors.push('并发策略必须为 skip、queue 或 cancel_previous');
+    errors.push(lfT('并发策略必须为 skip、queue 或 cancel_previous','Concurrency policy must be skip, queue, or cancel_previous'));
   }
   const maxConcurrent=Math.floor(Number(p.maxConcurrent)||0);
-  if(!Number.isInteger(Number(p.maxConcurrent))||maxConcurrent<1||maxConcurrent>20)errors.push('最大并发数必须为 1–20');
+  if(!Number.isInteger(Number(p.maxConcurrent))||maxConcurrent<1||maxConcurrent>20)errors.push(lfT('最大并发数必须为 1–20','Max concurrency must be 1–20'));
   const timeoutMinutes=Math.floor(Number(p.timeoutMinutes)||0);
-  if(!Number.isInteger(Number(p.timeoutMinutes))||timeoutMinutes<1||timeoutMinutes>240)errors.push('计划超时必须为 1–240 分钟');
+  if(!Number.isInteger(Number(p.timeoutMinutes))||timeoutMinutes<1||timeoutMinutes>240)errors.push(lfT('计划超时必须为 1–240 分钟','Plan timeout must be 1–240 minutes'));
   if(existing){
-    if(!(Number(p.revision)>0))errors.push('缺少计划版本（revision），请刷新后重试');
+    if(!(Number(p.revision)>0))errors.push(lfT('缺少计划版本（revision），请刷新后重试','Missing plan revision; refresh and try again'));
   }
   return errors;
 }
@@ -420,23 +422,23 @@ function spValidatePlanFields(fields,existing){
     const rawRef=String(p?.secretRef||'').trim();
     const refValid=!!spNormalizeSecretRef(rawRef);
     const secret=!!p?.secret||!!rawRef||refValid;
-    const where=String(p?.name||'').trim()||`第 ${index+1} 个参数`;
+    const where=String(p?.name||'').trim()||lfT(`第 ${index+1} 个参数`,`Parameter ${index+1}`);
     if(secret){
       if(String(p?.type||'').trim()&&String(p.type).trim().toLowerCase()!=='string'){
-        unique.push(`秘密参数 ${where} 的类型必须为 string`);
+        unique.push(lfT(`秘密参数 ${where} 的类型必须为 string`,`Secret parameter ${where} must have type string`));
       }
       const def=String(p?.default??'').trim();
-      if(def)unique.push(`参数 ${where} 是秘密参数，不能填写明文默认值`);
-      if(rawRef&&!refValid)unique.push(`参数 ${where} 的秘密引用格式无效`);
+      if(def)unique.push(lfT(`参数 ${where} 是秘密参数，不能填写明文默认值`,`Parameter ${where} is secret and cannot have a plaintext default`));
+      if(rawRef&&!refValid)unique.push(lfT(`参数 ${where} 的秘密引用格式无效`,`Parameter ${where} has an invalid secret reference format`));
     }
   });
   const rawMax=String(fields?.maxConcurrent??'').trim();
-  if(rawMax&&!/^\d+$/.test(rawMax))unique.push('最大并发数必须为整数');
+  if(rawMax&&!/^\d+$/.test(rawMax))unique.push(lfT('最大并发数必须为整数','Max concurrency must be an integer'));
   const rawTimeout=String(fields?.timeoutMinutes??'').trim();
-  if(rawTimeout&&!/^\d+$/.test(rawTimeout))unique.push('计划超时必须为整数');
+  if(rawTimeout&&!/^\d+$/.test(rawTimeout))unique.push(lfT('计划超时必须为整数','Plan timeout must be an integer'));
   if(fields?.triggerType==='interval'){
     const rawInterval=String(fields?.intervalSec??'').trim();
-    if(rawInterval&&!/^\d+$/.test(rawInterval))unique.push('触发间隔必须为整数秒');
+    if(rawInterval&&!/^\d+$/.test(rawInterval))unique.push(lfT('触发间隔必须为整数秒','Trigger interval must be a whole number of seconds'));
   }
   return [...new Set(unique)];
 }
@@ -451,15 +453,15 @@ function spCollectManualParameters(plan,values={},input=''){
     const val=String(values&&values[name]!=null?values[name]:'').trim();
     if(p.secret){
       if(!val){
-        if(p.required&&!p.secretRef)errors.push(`必填机密参数 ${label} 缺少秘密引用`);
+        if(p.required&&!p.secretRef)errors.push(lfT(`必填机密参数 ${label} 缺少秘密引用`,`Required secret parameter ${label} is missing a secret reference`));
         continue;
       }
       const ref=spNormalizeSecretRef(val);
-      if(!ref)errors.push(`机密参数 ${label} 只接受秘密引用，不接受明文`);
+      if(!ref)errors.push(lfT(`机密参数 ${label} 只接受秘密引用，不接受明文`,`Secret parameter ${label} accepts only secret references, not plaintext`));
       else parameters[name]=ref;
     }else{
       if(!val){
-        if(p.required&&!String(p.default??'').trim())errors.push(`必填参数 ${label} 缺少取值`);
+        if(p.required&&!String(p.default??'').trim())errors.push(lfT(`必填参数 ${label} 缺少取值`,`Required parameter ${label} is missing a value`));
         continue;
       }
       parameters[name]=val;
@@ -503,12 +505,12 @@ function spRenderLatestRunHTML(plan,opts={}){
   if(latest){
     const st=spPlanRunStatus(latest.status);
     const reason=spRunReason(latest);
-    const runLink=latest.runId?`<button type="button" class="button ghost small" data-sp-action="open-run" data-run-id="${escapeHTML(latest.runId)}">查看运行 ↗</button>`:'';
-    return `<div class="sp-latest sp-latest-run"><span class="sp-latest-label">最近运行</span>${spBadge(st.label,st.tone)}<span class="sp-latest-meta">${escapeHTML(spRunOriginLabel(latest))} · ${escapeHTML(spFormatTime(latest.scheduledFor||latest.createdAt))}</span>${reason?`<span class="sp-latest-reason">${escapeHTML(reason)}</span>`:''}${runLink}</div>`;
+    const runLink=latest.runId?`<button type="button" class="button ghost small" data-sp-action="open-run" data-run-id="${escapeHTML(latest.runId)}">${lfT('查看运行 ↗','View run ↗')}</button>`:'';
+    return `<div class="sp-latest sp-latest-run"><span class="sp-latest-label">${lfT('最近运行','Latest run')}</span>${spBadge(st.label,st.tone)}<span class="sp-latest-meta">${escapeHTML(spRunOriginLabel(latest))} · ${escapeHTML(spFormatTime(latest.scheduledFor||latest.createdAt))}</span>${reason?`<span class="sp-latest-reason">${escapeHTML(reason)}</span>`:''}${runLink}</div>`;
   }
-  if(pending)return '<div class="sp-latest sp-latest-pending"><span class="sp-latest-label">最近运行</span><span class="sp-muted">正在加载最近运行…</span></div>';
-  if(failed)return '<div class="sp-latest sp-latest-error"><span class="sp-latest-label">最近运行</span><span class="sp-muted">最近运行读取失败</span></div>';
-  return '<div class="sp-latest sp-latest-empty"><span class="sp-latest-label">最近运行</span><span class="sp-muted">暂无运行记录</span></div>';
+  if(pending)return `<div class="sp-latest sp-latest-pending"><span class="sp-latest-label">${lfT('最近运行','Latest run')}</span><span class="sp-muted">${lfT('正在加载最近运行…','Loading latest run…')}</span></div>`;
+  if(failed)return `<div class="sp-latest sp-latest-error"><span class="sp-latest-label">${lfT('最近运行','Latest run')}</span><span class="sp-muted">${lfT('最近运行读取失败','Failed to load latest run')}</span></div>`;
+  return `<div class="sp-latest sp-latest-empty"><span class="sp-latest-label">${lfT('最近运行','Latest run')}</span><span class="sp-muted">${lfT('暂无运行记录','No runs yet')}</span></div>`;
 }
 function spRenderPlanCard(plan,opts={}){
   if(!plan||!plan.id)return '';
@@ -522,43 +524,43 @@ function spRenderPlanCard(plan,opts={}){
   const latestError=!!opts.latestError;
   const params=Array.isArray(plan.parameters)?plan.parameters:[];
   const secretCount=params.filter(p=>p&&(p.secret||p.secretRef)).length;
-  const paramsLabel=params.length?`${params.length} 个参数${secretCount?`（${secretCount} 个秘密引用）`:''}`:'无参数';
-  let nextLabel='未安排下次触发';
-  if(archived)nextLabel='已归档，不再自动触发';
-  else if(plan.enabled&&plan.nextRunAt)nextLabel=`下次触发 ${spFormatTime(plan.nextRunAt)}`;
-  else if(plan.enabled)nextLabel='等待调度器安排下次触发';
-  else nextLabel='已禁用，不自动触发';
+  const paramsLabel=params.length?lfT(`${params.length} 个参数${secretCount?`（${secretCount} 个秘密引用）`:''}`,`${params.length} parameter${params.length===1?'':'s'}${secretCount?` (${secretCount} secret reference${secretCount===1?'':'s'})`:''}`):lfT('无参数','No parameters');
+  let nextLabel=lfT('未安排下次触发','Next trigger not scheduled');
+  if(archived)nextLabel=lfT('已归档，不再自动触发','Archived; automatic triggers stopped');
+  else if(plan.enabled&&plan.nextRunAt)nextLabel=lfT(`下次触发 ${spFormatTime(plan.nextRunAt)}`,`Next trigger ${spFormatTime(plan.nextRunAt)}`);
+  else if(plan.enabled)nextLabel=lfT('等待调度器安排下次触发','Waiting for the scheduler to plan the next trigger');
+  else nextLabel=lfT('已禁用，不自动触发','Disabled; automatic triggers stopped');
   const workflowName=spPlanWorkflowName(plan);
   const snapshotLabel=spWorkflowSnapshotLabel(plan);
   const buttons=[];
   const btn=(action,label,disabled=false,extra='')=>`<button type="button" class="button ghost small${extra?` ${extra}`:''}" data-sp-action="${action}" data-plan-id="${id}"${disabled?' disabled':''}>${escapeHTML(label)}</button>`;
-  buttons.push(btn('edit-plan','编辑',archived||anyBusy));
-  if(!archived)buttons.push(btn('toggle-plan',status.key==='enabled'?'禁用':'启用',anyBusy));
-  buttons.push(btn('manual-run','立即运行',archived||anyBusy));
-  buttons.push(btn('plan-history','运行历史',false));
-  if(!archived)buttons.push(btn('archive-plan','归档',anyBusy));
-  buttons.push(btn('delete-plan','删除',anyBusy,'sp-danger'));
+  buttons.push(btn('edit-plan',lfT('编辑','Edit'),archived||anyBusy));
+  if(!archived)buttons.push(btn('toggle-plan',status.key==='enabled'?lfT('禁用','Disable'):lfT('启用','Enable'),anyBusy));
+  buttons.push(btn('manual-run',lfT('立即运行','Run now'),archived||anyBusy));
+  buttons.push(btn('plan-history',lfT('运行历史','Run history'),false));
+  if(!archived)buttons.push(btn('archive-plan',lfT('归档','Archive'),anyBusy));
+  buttons.push(btn('delete-plan',lfT('删除','Delete'),anyBusy,'sp-danger'));
   const desc=String(plan.description||'').trim();
   const toggleBusy=!!busy.toggle;
   const archiveBusy=!!busy.archive;
   const deleteBusy=!!busy.delete;
-  const busyHint=toggleBusy?'正在更新启用状态…':archiveBusy?'正在归档…':deleteBusy?'正在删除…':'';
+  const busyHint=toggleBusy?lfT('正在更新启用状态…','Updating enabled state…'):archiveBusy?lfT('正在归档…','Archiving…'):deleteBusy?lfT('正在删除…','Deleting…'):'';
   return `<article class="sp-card${archived?' is-archived':''}${plan.enabled&&!archived?' is-enabled':' is-disabled'}" data-plan-id="${id}" data-plan-status="${status.key}">
     <div class="sp-card-head">
       <div class="sp-card-title-wrap">
         ${spBadge(status.label,status.tone)}
-        <h3 class="sp-card-title">${escapeHTML(plan.name||'未命名计划')}</h3>
+        <h3 class="sp-card-title">${escapeHTML(plan.name||lfT('未命名计划','Unnamed plan'))}</h3>
         <code class="sp-plan-id">${escapeHTML(plan.id)}</code>
       </div>
-      <div class="sp-card-actions" role="group" aria-label="计划操作">${buttons.join('')}</div>
+      <div class="sp-card-actions" role="group" aria-label="${escapeHTML(lfT('计划操作','Plan actions'))}">${buttons.join('')}</div>
     </div>
     ${desc?`<p class="sp-card-desc">${escapeHTML(desc)}</p>`:''}
     <div class="sp-card-meta">
       <span class="sp-meta-item"><span class="sp-meta-label">LOOP</span><b>${escapeHTML(workflowName)}</b><code class="sp-meta-code">${escapeHTML(plan.workflowId||'')}</code><span class="sp-meta-sub">${escapeHTML(snapshotLabel)}</span></span>
-      <span class="sp-meta-item"><span class="sp-meta-label">触发</span><b>${escapeHTML(spTriggerLabel(plan))}</b><span class="sp-meta-sub">${escapeHTML(plan.timezone||SP_TIMEZONE)}</span></span>
-      <span class="sp-meta-item"><span class="sp-meta-label">下次触发</span><span>${escapeHTML(nextLabel)}</span></span>
-      <span class="sp-meta-item"><span class="sp-meta-label">执行策略</span><span>${escapeHTML(spConcurrencyLabel(plan))}</span></span>
-      <span class="sp-meta-item"><span class="sp-meta-label">参数</span><span>${escapeHTML(paramsLabel)}</span></span>
+      <span class="sp-meta-item"><span class="sp-meta-label">${lfT('触发','Trigger')}</span><b>${escapeHTML(spTriggerLabel(plan))}</b><span class="sp-meta-sub">${escapeHTML(plan.timezone||SP_TIMEZONE)}</span></span>
+      <span class="sp-meta-item"><span class="sp-meta-label">${lfT('下次触发','Next trigger')}</span><span>${escapeHTML(nextLabel)}</span></span>
+      <span class="sp-meta-item"><span class="sp-meta-label">${lfT('执行策略','Execution policy')}</span><span>${escapeHTML(spConcurrencyLabel(plan))}</span></span>
+      <span class="sp-meta-item"><span class="sp-meta-label">${lfT('参数','Parameters')}</span><span>${escapeHTML(paramsLabel)}</span></span>
     </div>
     ${spRenderLatestRunHTML(plan,{latest,pending:opts.latestPending,latestError})}
     ${busyHint?`<div class="sp-card-busy" role="status">${escapeHTML(busyHint)}</div>`:''}
@@ -604,37 +606,37 @@ function spRenderRunRow(run,opts={}){
   const attempts=Number(run.attempts)||0;
   const cancelling=!!opts.cancelling;
   const canCancel=!spRunTerminal(run.status)&&run.status!=='cancelling'&&!!planId&&!cancelling;
-  const timelineLink=planId?`<button type="button" class="button ghost small sp-run-link" data-sp-action="open-timeline" data-run-id="${escapeHTML(run.id)}" data-plan-id="${escapeHTML(planId)}">时间线</button>`:'';
-  const runLink=runId?`<button type="button" class="button ghost small sp-run-link" data-sp-action="open-run" data-run-id="${escapeHTML(runId)}">查看运行 ↗</button>`:'<span class="sp-muted">尚无关联运行</span>';
-  const cancel=canCancel?`<button type="button" class="button ghost small sp-danger" data-sp-action="cancel-run" data-run-id="${escapeHTML(run.id)}" data-plan-id="${escapeHTML(planId)}">取消运行</button>`:(cancelling?`<button type="button" class="button ghost small sp-danger" disabled>取消中…</button>`:'');
+  const timelineLink=planId?`<button type="button" class="button ghost small sp-run-link" data-sp-action="open-timeline" data-run-id="${escapeHTML(run.id)}" data-plan-id="${escapeHTML(planId)}">${lfT('时间线','Timeline')}</button>`:'';
+  const runLink=runId?`<button type="button" class="button ghost small sp-run-link" data-sp-action="open-run" data-run-id="${escapeHTML(runId)}">${lfT('查看运行 ↗','View run ↗')}</button>`:`<span class="sp-muted">${lfT('尚无关联运行','No linked run yet')}</span>`;
+  const cancel=canCancel?`<button type="button" class="button ghost small sp-danger" data-sp-action="cancel-run" data-run-id="${escapeHTML(run.id)}" data-plan-id="${escapeHTML(planId)}">${lfT('取消运行','Cancel run')}</button>`:(cancelling?`<button type="button" class="button ghost small sp-danger" disabled>${lfT('取消中…','Cancelling…')}</button>`:'');
   return `<article class="sp-run-row" data-run-row="${escapeHTML(run.id)}" data-status="${escapeHTML(run.status||'')}">
     <div class="sp-run-main">
-      <div class="sp-run-head">${spBadge(st.label,st.tone)}<span class="sp-run-origin">${escapeHTML(origin)}</span><span class="sp-run-time">计划时间 ${escapeHTML(scheduled)}</span><span class="sp-run-time">触发时间 ${escapeHTML(triggered)}</span></div>
-      <div class="sp-run-reason">${reason?`<span class="sp-run-reason-label">原因</span><span>${escapeHTML(reason)}</span>`:'<span class="sp-muted">无异常或跳过原因</span>'}</div>
+      <div class="sp-run-head">${spBadge(st.label,st.tone)}<span class="sp-run-origin">${escapeHTML(origin)}</span><span class="sp-run-time">${lfT(`计划时间 ${escapeHTML(scheduled)}`,`Scheduled ${escapeHTML(scheduled)}`)}</span><span class="sp-run-time">${lfT(`触发时间 ${escapeHTML(triggered)}`,`Triggered ${escapeHTML(triggered)}`)}</span></div>
+      <div class="sp-run-reason">${reason?`<span class="sp-run-reason-label">${lfT('原因','Reason')}</span><span>${escapeHTML(reason)}</span>`:`<span class="sp-muted">${lfT('无异常或跳过原因','No error or skip reason')}</span>`}</div>
     </div>
-    <div class="sp-run-side">${attempts?`<span class="sp-run-meta">尝试 ${attempts} 次</span>`:''}${timelineLink}${runLink}${cancel}</div>
+    <div class="sp-run-side">${attempts?`<span class="sp-run-meta">${lfT(`尝试 ${attempts} 次`,`${attempts} attempt${attempts===1?'':'s'}`)}</span>`:''}${timelineLink}${runLink}${cancel}</div>
   </article>`;
 }
 
 const SP_NODE_TYPES={
-  agent:'Agent 步骤',script:'脚本步骤',approval:'人工门禁',sop:'子 LOOP',
-  assistant_task:'定时助手任务',preview:'预览构建',command:'命令步骤',human:'人工确认',
+  agent:lfT('Agent 步骤','Agent step'),script:lfT('脚本步骤','Script step'),approval:lfT('人工门禁','Manual gate'),sop:lfT('子 LOOP','Child LOOP'),
+  assistant_task:lfT('定时助手任务','Scheduled assistant task'),preview:lfT('预览构建','Preview build'),command:lfT('命令步骤','Command step'),human:lfT('人工确认','Manual confirmation'),
 };
 const SP_NODE_STATUSES={
-  pending:{label:'等待执行',tone:'neutral'},running:{label:'运行中',tone:'info'},
-  waiting_approval:{label:'待确认',tone:'warn'},retrying:{label:'重试中',tone:'warn'},
-  succeeded:{label:'成功',tone:'success'},failed:{label:'失败',tone:'error'},
-  cancelled:{label:'已取消',tone:'neutral'},skipped:{label:'已跳过',tone:'warn'},
+  pending:{label:lfT('等待执行','Waiting to run'),tone:'neutral'},running:{label:lfT('运行中','Running'),tone:'info'},
+  waiting_approval:{label:lfT('待确认','Awaiting approval'),tone:'warn'},retrying:{label:lfT('重试中','Retrying'),tone:'warn'},
+  succeeded:{label:lfT('成功','Succeeded'),tone:'success'},failed:{label:lfT('失败','Failed'),tone:'error'},
+  cancelled:{label:lfT('已取消','Cancelled'),tone:'neutral'},skipped:{label:lfT('已跳过','Skipped'),tone:'warn'},
 };
 function spFormatDurationMs(ms){
   const n=Number(ms);
   if(!Number.isFinite(n)||n<0)return '—';
   if(n<1000)return `${Math.round(n)} ms`;
   const s=n/1000;
-  if(s<60)return `${s.toFixed(s<10?1:0)} 秒`;
+  if(s<60)return lfT(`${s.toFixed(s<10?1:0)} 秒`,`${s.toFixed(s<10?1:0)}s`);
   const m=Math.floor(s/60),r=Math.round(s%60);
-  if(m<60)return `${m} 分 ${r} 秒`;
-  return `${Math.floor(m/60)} 小时 ${m%60} 分`;
+  if(m<60)return lfT(`${m} 分 ${r} 秒`,`${m}m ${r}s`);
+  return lfT(`${Math.floor(m/60)} 小时 ${m%60} 分`,`${Math.floor(m/60)}h ${m%60}m`);
 }
 function spTimeMs(value){
   if(value==null||value==='')return NaN;
@@ -664,20 +666,20 @@ function spFormatUsageUsage(usage){
   const total=Number(u.totalTokens)||Number(u.inputTokens||0)+Number(u.outputTokens||0);
   if(!total&&!Number(u.costUsd))return '—';
   const status=String(u.costStatus||'');
-  const cost=status==='unknown'||(!status&&!Number(u.costUsd))?'成本未知':`$${Number(u.costUsd||0).toFixed(4)}`;
-  return `${spFormatTokens(total)} tokens · ${spFormatTokens(u.inputTokens)} 输入 / ${spFormatTokens(u.outputTokens)} 输出 · 缓存 ${spFormatTokens(u.cacheReadTokens)} 读 / ${spFormatTokens(u.cacheWriteTokens)} 写 · ${cost}`;
+  const cost=status==='unknown'||(!status&&!Number(u.costUsd))?lfT('成本未知','Cost unknown'):`$${Number(u.costUsd||0).toFixed(4)}`;
+  return lfT(`${spFormatTokens(total)} tokens · ${spFormatTokens(u.inputTokens)} 输入 / ${spFormatTokens(u.outputTokens)} 输出 · 缓存 ${spFormatTokens(u.cacheReadTokens)} 读 / ${spFormatTokens(u.cacheWriteTokens)} 写 · ${cost}`,`${spFormatTokens(total)} tokens · ${spFormatTokens(u.inputTokens)} in / ${spFormatTokens(u.outputTokens)} out · cache ${spFormatTokens(u.cacheReadTokens)} read / ${spFormatTokens(u.cacheWriteTokens)} write · ${cost}`);
 }
 function spUsageSummaryHTML(usage){
   const u=usage||{};
   const costStatus=String(u.costStatus||'');
   const cost=Number(u.costUsd||0);
-  const costText=costStatus==='unknown'||(!cost&&costStatus!=='reported'&&costStatus!=='estimated')?'成本未知':`$${cost.toFixed(4)}`;
+  const costText=costStatus==='unknown'||(!cost&&costStatus!=='reported'&&costStatus!=='estimated')?lfT('成本未知','Cost unknown'):`$${cost.toFixed(4)}`;
   return `<div class="sp-tl-usage" data-tl-usage>
-    <div class="sp-tl-metric"><span>总 Token</span><b>${escapeHTML(spFormatTokens(u.totalTokens))}</b></div>
-    <div class="sp-tl-metric"><span>输入</span><b>${escapeHTML(spFormatTokens(u.inputTokens))}</b></div>
-    <div class="sp-tl-metric"><span>输出</span><b>${escapeHTML(spFormatTokens(u.outputTokens))}</b></div>
-    <div class="sp-tl-metric"><span>缓存读 / 写</span><b>${escapeHTML(spFormatTokens(u.cacheReadTokens))} / ${escapeHTML(spFormatTokens(u.cacheWriteTokens))}</b></div>
-    <div class="sp-tl-metric"><span>费用</span><b>${escapeHTML(costText)}</b></div>
+    <div class="sp-tl-metric"><span>${lfT('总 Token','Total tokens')}</span><b>${escapeHTML(spFormatTokens(u.totalTokens))}</b></div>
+    <div class="sp-tl-metric"><span>${lfT('输入','Input')}</span><b>${escapeHTML(spFormatTokens(u.inputTokens))}</b></div>
+    <div class="sp-tl-metric"><span>${lfT('输出','Output')}</span><b>${escapeHTML(spFormatTokens(u.outputTokens))}</b></div>
+    <div class="sp-tl-metric"><span>${lfT('缓存读 / 写','Cache read / write')}</span><b>${escapeHTML(spFormatTokens(u.cacheReadTokens))} / ${escapeHTML(spFormatTokens(u.cacheWriteTokens))}</b></div>
+    <div class="sp-tl-metric"><span>${lfT('费用','Cost')}</span><b>${escapeHTML(costText)}</b></div>
   </div>`;
 }
 function spTimelineCause(ledger,run){
@@ -713,15 +715,15 @@ function spTimelineArtifactsForNode(run,nodeId){
 function spTimelineAttemptsHTML(nr){
   const attempts=Array.isArray(nr&&nr.attempts)?nr.attempts:[];
   if(!attempts.length)return '';
-  return `<ol class="sp-tl-attempts" aria-label="执行尝试">${attempts.map((at,i)=>{
-    const st=SP_NODE_STATUSES[at.status]||{label:at.status||'未知',tone:'neutral'};
+  return `<ol class="sp-tl-attempts" aria-label="${escapeHTML(lfT('执行尝试','Execution attempts'))}">${attempts.map((at,i)=>{
+    const st=SP_NODE_STATUSES[at.status]||{label:at.status||lfT('未知','Unknown'),tone:'neutral'};
     const start=spTimeMs(at.startedAt),end=spTimeMs(at.finishedAt);
     const dur=Number.isFinite(start)&&Number.isFinite(end)&&end>=start?spFormatDurationMs(end-start):'';
     return `<li class="sp-tl-attempt" data-attempt="${escapeHTML(at.attempt==null?i+1:at.attempt)}">
       <span class="sp-tl-attempt-no">#${escapeHTML(at.attempt==null?i+1:at.attempt)}</span>
       ${spBadge(st.label,st.tone)}
       <span class="sp-tl-attempt-time">${escapeHTML(spFormatTime(at.startedAt))}${dur?` · ${escapeHTML(dur)}`:''}</span>
-      ${at.timeout?'<span class="sp-run-reason-label">超时</span>':''}
+      ${at.timeout?`<span class="sp-run-reason-label">${lfT('超时','Timeout')}</span>`:''}
       ${at.error?`<span class="sp-tl-attempt-error">${escapeHTML(at.error)}</span>`:''}
     </li>`;
   }).join('')}</ol>`;
@@ -729,8 +731,8 @@ function spTimelineAttemptsHTML(nr){
 function spTimelineNodeHTML(item,ctx){
   const {id,node,nr}=item||{};
   const {run,ledger,root,blocked}=ctx||{};
-  const status=nr?(SP_NODE_STATUSES[nr.status]||{label:nr.status||'未执行',tone:'neutral'}):{label:'未执行',tone:'neutral'};
-  const typeLabel=SP_NODE_TYPES[node.type]||node.type||'步骤';
+  const status=nr?(SP_NODE_STATUSES[nr.status]||{label:nr.status||lfT('未执行','Not run'),tone:'neutral'}):{label:lfT('未执行','Not run'),tone:'neutral'};
+  const typeLabel=SP_NODE_TYPES[node.type]||node.type||lfT('步骤','Step');
   const name=node.name||id;
   const isRoot=root&&root===id;
   const isBlocked=blocked&&blocked.has(id)||!!(nr&&nr.blockedBy);
@@ -751,36 +753,36 @@ function spTimelineNodeHTML(item,ctx){
     else try{structuredText=JSON.stringify(structured,null,2)}catch{structuredText=String(structured)}
   }
   const output=String(nr?.output||nr?.outputTail||'');
-  const logsHTML=logs.length?`<details class="sp-tl-detail" open><summary>执行日志（${logs.length}）</summary><div class="sp-tl-logs">${logs.slice(0,80).map(log=>`<div class="sp-tl-log" data-log-level="${escapeHTML(log.level||'')}"><span class="sp-tl-log-time">${escapeHTML(spFormatTime(log.timestamp))}</span><span class="sp-tl-log-level">${escapeHTML(String(log.level||log.stream||'log').toUpperCase())}</span><span class="sp-tl-log-body">${escapeHTML(String(log.body||''))}</span></div>`).join('')}${logs.length>80?`<p class="sp-hint">仅显示前 80 条日志，完整日志请查看运行详情。</p>`:''}</div></details>`:'';
-  const artifactsHTML=artifacts.length?`<details class="sp-tl-detail" open><summary>产物（${artifacts.length}）</summary><ul class="sp-tl-artifacts">${artifacts.map(a=>`<li><span class="sp-meta-code">${escapeHTML(a.path||a.name||a.id||'产物')}</span><span class="sp-hint">${escapeHTML(a.mediaType||'')}${Number(a.size)>0?` · ${escapeHTML(String(a.size))} bytes`:''}</span></li>`).join('')}</ul></details>`:'';
+  const logsHTML=logs.length?`<details class="sp-tl-detail" open><summary>${lfT(`执行日志（${logs.length}）`,`Execution log (${logs.length})`)}</summary><div class="sp-tl-logs">${logs.slice(0,80).map(log=>`<div class="sp-tl-log" data-log-level="${escapeHTML(log.level||'')}"><span class="sp-tl-log-time">${escapeHTML(spFormatTime(log.timestamp))}</span><span class="sp-tl-log-level">${escapeHTML(String(log.level||log.stream||'log').toUpperCase())}</span><span class="sp-tl-log-body">${escapeHTML(String(log.body||''))}</span></div>`).join('')}${logs.length>80?`<p class="sp-hint">${lfT('仅显示前 80 条日志，完整日志请查看运行详情。','Only the first 80 log entries are shown; open the run details for the full log.')}</p>`:''}</div></details>`:'';
+  const artifactsHTML=artifacts.length?`<details class="sp-tl-detail" open><summary>${lfT(`产物（${artifacts.length}）`,`Artifacts (${artifacts.length})`)}</summary><ul class="sp-tl-artifacts">${artifacts.map(a=>`<li><span class="sp-meta-code">${escapeHTML(a.path||a.name||a.id||lfT('产物','Artifact'))}</span><span class="sp-hint">${escapeHTML(a.mediaType||'')}${Number(a.size)>0?` · ${escapeHTML(String(a.size))} bytes`:''}</span></li>`).join('')}</ul></details>`:'';
   const approval=nr&&nr.status==='waiting_approval'?`<div class="sp-tl-approval" role="status">
-    <b>等待人工确认</b>
-    <p>${escapeHTML(nr.question||nr.activity||'该步骤等待有权限的成员批准或打回。')}</p>
+    <b>${lfT('等待人工确认','Waiting for manual approval')}</b>
+    <p>${escapeHTML(nr.question||nr.activity||lfT('该步骤等待有权限的成员批准或打回。','This step is waiting for an authorized member to approve or request changes.'))}</p>
     <div class="sp-tl-approval-actions">
-      <button type="button" class="button primary small" data-sp-tl-action="approve" data-node-id="${escapeHTML(id)}">批准并继续</button>
-      <button type="button" class="button ghost small sp-danger" data-sp-tl-action="reject" data-node-id="${escapeHTML(id)}">打回返工</button>
+      <button type="button" class="button primary small" data-sp-tl-action="approve" data-node-id="${escapeHTML(id)}">${lfT('批准并继续','Approve and continue')}</button>
+      <button type="button" class="button ghost small sp-danger" data-sp-tl-action="reject" data-node-id="${escapeHTML(id)}">${lfT('打回返工','Request rework')}</button>
     </div>
   </div>`:'';
   return `<article class="sp-tl-node${nr?'':' is-idle'}${isRoot?' is-root-cause':''}${isBlocked?' is-blocked':''}${nr&&nr.status==='waiting_approval'?' is-waiting':''}" data-tl-node="${escapeHTML(id)}" data-node-status="${escapeHTML(nr?.status||'')}">
     <header class="sp-tl-node-head">
       <span class="sp-tl-dot" data-tone="${escapeHTML(status.tone)}" aria-hidden="true"></span>
       <div class="sp-tl-node-title"><b>${escapeHTML(name)}</b><span class="sp-hint">${escapeHTML(typeLabel)} · <code>${escapeHTML(id)}</code></span></div>
-      <div class="sp-tl-node-badges">${isRoot?spBadge('根因节点','error'):''}${isBlocked?spBadge('被阻塞','warn'):''}${spBadge(status.label,status.tone)}</div>
+      <div class="sp-tl-node-badges">${isRoot?spBadge(lfT('根因节点','Root cause'),'error'):''}${isBlocked?spBadge(lfT('被阻塞','Blocked'),'warn'):''}${spBadge(status.label,status.tone)}</div>
     </header>
     <div class="sp-tl-node-meta">
-      ${attempt?`<span>尝试 ${attempt} 次</span>`:''}${rework?`<span>返工 ${rework} 轮</span>`:''}${retry?`<span>重试 ${retry} 次</span>`:''}
-      <span>开始 ${escapeHTML(spFormatTime(nr?.startedAt))}</span><span>结束 ${escapeHTML(spFormatTime(nr?.finishedAt))}</span>
-      ${Number.isFinite(dur)?`<span>耗时 ${escapeHTML(spFormatDurationMs(dur))}</span>`:''}
+      ${attempt?`<span>${lfT(`尝试 ${attempt} 次`,`${attempt} attempt${attempt===1?'':'s'}`)}</span>`:''}${rework?`<span>${lfT(`返工 ${rework} 轮`,`${rework} rework round${rework===1?'':'s'}`)}</span>`:''}${retry?`<span>${lfT(`重试 ${retry} 次`,`${retry} retry`)}</span>`:''}
+      <span>${lfT(`开始 ${escapeHTML(spFormatTime(nr?.startedAt))}`,`Started ${escapeHTML(spFormatTime(nr?.startedAt))}`)}</span><span>${lfT(`结束 ${escapeHTML(spFormatTime(nr?.finishedAt))}`,`Finished ${escapeHTML(spFormatTime(nr?.finishedAt))}`)}</span>
+      ${Number.isFinite(dur)?`<span>${lfT(`耗时 ${escapeHTML(spFormatDurationMs(dur))}`,`Duration ${escapeHTML(spFormatDurationMs(dur))}`)}</span>`:''}
       ${nr?.provider||nr?.model?`<span>${escapeHTML([nr.provider,nr.model].filter(Boolean).join(' / '))}</span>`:''}
     </div>
-    ${usage?`<div class="sp-tl-node-usage"><span>节点用量</span><b>${escapeHTML(spFormatUsageUsage(usage))}</b></div>`:''}
-    ${skip?`<div class="sp-tl-node-note is-skip"><b>跳过原因</b><span>${escapeHTML(skip)}</span></div>`:''}
-    ${blockedBy?`<div class="sp-tl-node-note is-skip"><b>阻塞来源</b><span>${escapeHTML(blockedBy)}</span></div>`:''}
-    ${error?`<div class="sp-tl-node-note is-error" role="alert"><b>错误信息</b><span>${escapeHTML(error)}</span></div>`:''}
+    ${usage?`<div class="sp-tl-node-usage"><span>${lfT('节点用量','Node usage')}</span><b>${escapeHTML(spFormatUsageUsage(usage))}</b></div>`:''}
+    ${skip?`<div class="sp-tl-node-note is-skip"><b>${lfT('跳过原因','Skip reason')}</b><span>${escapeHTML(skip)}</span></div>`:''}
+    ${blockedBy?`<div class="sp-tl-node-note is-skip"><b>${lfT('阻塞来源','Blocked by')}</b><span>${escapeHTML(blockedBy)}</span></div>`:''}
+    ${error?`<div class="sp-tl-node-note is-error" role="alert"><b>${lfT('错误信息','Error')}</b><span>${escapeHTML(error)}</span></div>`:''}
     ${spTimelineAttemptsHTML(nr)}
     ${approval}
-    ${structuredText?`<details class="sp-tl-detail"><summary>结构化输出</summary><pre class="sp-tl-pre">${escapeHTML(structuredText)}</pre></details>`:''}
-    ${output?`<details class="sp-tl-detail"><summary>步骤输出</summary><pre class="sp-tl-pre">${escapeHTML(output)}</pre></details>`:''}
+    ${structuredText?`<details class="sp-tl-detail"><summary>${lfT('结构化输出','Structured output')}</summary><pre class="sp-tl-pre">${escapeHTML(structuredText)}</pre></details>`:''}
+    ${output?`<details class="sp-tl-detail"><summary>${lfT('步骤输出','Step output')}</summary><pre class="sp-tl-pre">${escapeHTML(output)}</pre></details>`:''}
     ${logsHTML}${artifactsHTML}
   </article>`;
 }
@@ -788,19 +790,19 @@ function spTimelineSnapshotHTML(ledger){
   const snap=ledger&&ledger.planSnapshot||{};
   const wf=snap.workflowSnapshot||{};
   const params=ledger&&ledger.parameters&&typeof ledger.parameters==='object'?Object.entries(ledger.parameters):[];
-  const paramRows=params.length?params.map(([k,v])=>`<span class="sp-tl-param"><span class="sp-meta-code">${escapeHTML(k)}</span><span>${escapeHTML(String(v??''))}</span></span>`).join(''):'<span class="sp-muted">无参数</span>';
+  const paramRows=params.length?params.map(([k,v])=>`<span class="sp-tl-param"><span class="sp-meta-code">${escapeHTML(k)}</span><span>${escapeHTML(String(v??''))}</span></span>`).join(''):`<span class="sp-muted">${lfT('无参数','No parameters')}</span>`;
   const trigger=String(snap.cron||'').trim()?`Cron ${snap.cron}`:Number(snap.intervalSec)>0?spFormatInterval(snap.intervalSec):'—';
-  return `<section class="sp-tl-section" aria-label="冻结快照">
-    <h3 class="sp-tl-h3">冻结快照</h3>
+  return `<section class="sp-tl-section" aria-label="${escapeHTML(lfT('冻结快照','Frozen snapshot'))}">
+    <h3 class="sp-tl-h3">${lfT('冻结快照','Frozen snapshot')}</h3>
     <div class="sp-tl-meta-grid">
-      <div><span class="sp-meta-label">计划</span><b>${escapeHTML(ledger?.planName||snap.name||ledger?.planId||'—')}</b></div>
-      <div><span class="sp-meta-label">计划版本</span><b>r${escapeHTML(String(ledger?.planRevision||snap.revision||'—'))}</b></div>
-      <div><span class="sp-meta-label">工作流</span><b>${escapeHTML(wf.name||ledger?.workflowId||'—')}</b></div>
-      <div><span class="sp-meta-label">触发规则</span><b>${escapeHTML(trigger)}</b><span class="sp-muted"> · ${escapeHTML(snap.timezone||SP_TIMEZONE)}</span></div>
-      <div><span class="sp-meta-label">并发策略</span><b>${escapeHTML(spConcurrencyLabel(snap))}</b></div>
-      <div><span class="sp-meta-label">快照节点</span><b>${escapeHTML(String((wf.nodes||[]).length))} 个</b></div>
+      <div><span class="sp-meta-label">${lfT('计划','Plan')}</span><b>${escapeHTML(ledger?.planName||snap.name||ledger?.planId||'—')}</b></div>
+      <div><span class="sp-meta-label">${lfT('计划版本','Plan revision')}</span><b>r${escapeHTML(String(ledger?.planRevision||snap.revision||'—'))}</b></div>
+      <div><span class="sp-meta-label">${lfT('工作流','Workflow')}</span><b>${escapeHTML(wf.name||ledger?.workflowId||'—')}</b></div>
+      <div><span class="sp-meta-label">${lfT('触发规则','Trigger rule')}</span><b>${escapeHTML(trigger)}</b><span class="sp-muted"> · ${escapeHTML(snap.timezone||SP_TIMEZONE)}</span></div>
+      <div><span class="sp-meta-label">${lfT('并发策略','Concurrency policy')}</span><b>${escapeHTML(spConcurrencyLabel(snap))}</b></div>
+      <div><span class="sp-meta-label">${lfT('快照节点','Snapshot nodes')}</span><b>${escapeHTML(String((wf.nodes||[]).length))} ${lfT('个','')}</b></div>
     </div>
-    <div class="sp-tl-params"><span class="sp-meta-label">运行参数</span>${paramRows}</div>
+    <div class="sp-tl-params"><span class="sp-meta-label">${lfT('运行参数','Run parameters')}</span>${paramRows}</div>
   </section>`;
 }
 function spTimelineLedgerSummaryHTML(ledger){
@@ -812,22 +814,23 @@ function spTimelineLedgerSummaryHTML(ledger){
   const runId=ledger.runId?String(ledger.runId):'';
   const canCancel=!spRunTerminal(ledger.status)&&ledger.status!=='cancelling';
   const canRetry=ledger.status==='failed';
-  return `<section class="sp-tl-summary" aria-label="运行概要">
+  const scheduledText=escapeHTML(ledger.scheduledFor?spFormatTime(ledger.scheduledFor):'—');
+  return `<section class="sp-tl-summary" aria-label="${escapeHTML(lfT('运行概要','Run summary'))}">
     <div class="sp-tl-summary-head">
       ${spBadge(st.label,st.tone)}
       <span class="sp-run-origin">${escapeHTML(spRunOriginLabel(ledger))}</span>
-      <span class="sp-run-time">计划时间 ${escapeHTML(ledger.scheduledFor?spFormatTime(ledger.scheduledFor):'—')}</span>
-      <span class="sp-run-time">触发时间 ${escapeHTML(spFormatTime(ledger.createdAt))}</span>
-      <span class="sp-run-time">结束时间 ${escapeHTML(spFormatTime(ledger.finishedAt))}</span>
-      ${Number.isFinite(duration)?`<span class="sp-run-time">耗时 ${escapeHTML(spFormatDurationMs(duration))}</span>`:''}
+      <span class="sp-run-time">${lfT(`计划时间 ${scheduledText}`,`Scheduled ${scheduledText}`)}</span>
+      <span class="sp-run-time">${lfT(`触发时间 ${escapeHTML(spFormatTime(ledger.createdAt))}`,`Triggered ${escapeHTML(spFormatTime(ledger.createdAt))}`)}</span>
+      <span class="sp-run-time">${lfT(`结束时间 ${escapeHTML(spFormatTime(ledger.finishedAt))}`,`Finished ${escapeHTML(spFormatTime(ledger.finishedAt))}`)}</span>
+      ${Number.isFinite(duration)?`<span class="sp-run-time">${lfT(`耗时 ${escapeHTML(spFormatDurationMs(duration))}`,`Duration ${escapeHTML(spFormatDurationMs(duration))}`)}</span>`:''}
     </div>
-    <div class="sp-tl-run-id"><span class="sp-meta-label">计划运行</span><code>${escapeHTML(ledger.id)}</code>${runId?`<span class="sp-meta-label">关联运行</span><code>${escapeHTML(runId)}</code>`:''}</div>
-    ${reason?`<div class="sp-tl-node-note is-error"><b>异常原因</b><span>${escapeHTML(reason)}</span></div>`:''}
+    <div class="sp-tl-run-id"><span class="sp-meta-label">${lfT('计划运行','Plan run')}</span><code>${escapeHTML(ledger.id)}</code>${runId?`<span class="sp-meta-label">${lfT('关联运行','Linked run')}</span><code>${escapeHTML(runId)}</code>`:''}</div>
+    ${reason?`<div class="sp-tl-node-note is-error"><b>${lfT('异常原因','Error reason')}</b><span>${escapeHTML(reason)}</span></div>`:''}
     <div class="sp-tl-actions">
-      ${runId?`<button type="button" class="button ghost small" data-sp-tl-action="open-run" data-run-id="${escapeHTML(runId)}">查看运行详情 ↗</button>`:''}
-      ${canRetry?`<button type="button" class="button primary small" data-sp-tl-action="retry">从本次快照重跑</button>`:''}
-      ${canCancel?`<button type="button" class="button ghost small sp-danger" data-sp-tl-action="cancel">取消运行</button>`:''}
-      <button type="button" class="button ghost small" data-sp-tl-action="back-to-plan">返回计划</button>
+      ${runId?`<button type="button" class="button ghost small" data-sp-tl-action="open-run" data-run-id="${escapeHTML(runId)}">${lfT('查看运行详情 ↗','View run details ↗')}</button>`:''}
+      ${canRetry?`<button type="button" class="button primary small" data-sp-tl-action="retry">${lfT('从本次快照重跑','Re-run from this snapshot')}</button>`:''}
+      ${canCancel?`<button type="button" class="button ghost small sp-danger" data-sp-tl-action="cancel">${lfT('取消运行','Cancel run')}</button>`:''}
+      <button type="button" class="button ghost small" data-sp-tl-action="back-to-plan">${lfT('返回计划','Back to plan')}</button>
     </div>
   </section>`;
 }
@@ -835,30 +838,30 @@ function spTimelineHTML(ledger,run,opts={}){
   const parts=[];
   parts.push(spTimelineLedgerSummaryHTML(ledger));
   parts.push(spTimelineSnapshotHTML(ledger));
-  parts.push(`<section class="sp-tl-section" aria-label="用量汇总">
-    <h3 class="sp-tl-h3">聚合用量</h3>
+  parts.push(`<section class="sp-tl-section" aria-label="${escapeHTML(lfT('用量汇总','Usage summary'))}">
+    <h3 class="sp-tl-h3">${lfT('聚合用量','Aggregate usage')}</h3>
     ${spUsageSummaryHTML(run?.usage||ledger?.usage)}
-    ${run?`<span class="sp-hint">工具调用 ${Number(run.toolCalls)||0} 次</span>`:''}
+    ${run?`<span class="sp-hint">${lfT(`工具调用 ${Number(run.toolCalls)||0} 次`,`${Number(run.toolCalls)||0} tool call${(Number(run.toolCalls)||0)===1?'':'s'}`)}</span>`:''}
   </section>`);
   if(!ledger?.runId&&!run){
-    const hint=ledger?.status==='skipped'?'本次运行在调度阶段被跳过，没有创建执行运行。':ledger?.status==='queued'?'本次运行正在排队，创建执行运行后会显示节点时间线。':'执行运行尚未创建，稍后可刷新查看节点时间线。';
-    parts.push(spRenderState('empty',{title:'暂无节点执行记录',message:hint}));
+    const hint=ledger?.status==='skipped'?lfT('本次运行在调度阶段被跳过，没有创建执行运行。','This run was skipped during scheduling and no execution run was created.'):ledger?.status==='queued'?lfT('本次运行正在排队，创建执行运行后会显示节点时间线。','This run is queued; the node timeline will appear once an execution run is created.'):lfT('执行运行尚未创建，稍后可刷新查看节点时间线。','The execution run has not been created yet; refresh later to view the node timeline.');
+    parts.push(spRenderState('empty',{title:lfT('暂无节点执行记录','No node execution records yet'),message:hint}));
     return parts.join('');
   }
   if(opts.runError){
-    parts.push(spRenderState('error',{title:'节点详情加载失败',message:opts.runError,actionHtml:'<button type="button" class="button ghost small" data-sp-tl-action="refresh">重新加载</button>'}));
+    parts.push(spRenderState('error',{title:lfT('节点详情加载失败','Failed to load node details'),message:opts.runError,actionHtml:`<button type="button" class="button ghost small" data-sp-tl-action="refresh">${lfT('重新加载','Reload')}</button>`}));
     return parts.join('');
   }
   if(!run){
-    parts.push(spRenderState('loading',{title:'正在加载节点详情…',message:'正在获取节点状态、日志和产物。'}));
+    parts.push(spRenderState('loading',{title:lfT('正在加载节点详情…','Loading node details…'),message:lfT('正在获取节点状态、日志和产物。','Fetching node status, logs, and artifacts.')}));
     return parts.join('');
   }
   const cause=spTimelineCause(ledger,run);
   const items=spTimelineNodeOrder(ledger,run);
   const ctx={run,ledger,root:cause.root,blocked:cause.blocked};
-  parts.push(`<section class="sp-tl-section" aria-label="节点时间线">
-    <div class="sp-tl-section-head"><h3 class="sp-tl-h3">节点时间线</h3><span class="sp-hint">${items.length} 个节点 · 按执行顺序</span></div>
-    <div class="sp-tl-nodes">${items.length?items.map(item=>spTimelineNodeHTML(item,ctx)).join(''):spRenderState('empty',{title:'流程没有节点',message:'冻结快照中的工作流未配置节点。'})}</div>
+  parts.push(`<section class="sp-tl-section" aria-label="${escapeHTML(lfT('节点时间线','Node timeline'))}">
+    <div class="sp-tl-section-head"><h3 class="sp-tl-h3">${lfT('节点时间线','Node timeline')}</h3><span class="sp-hint">${lfT(`${items.length} 个节点 · 按执行顺序`,`${items.length} node${items.length===1?'':'s'} · in execution order`)}</span></div>
+    <div class="sp-tl-nodes">${items.length?items.map(item=>spTimelineNodeHTML(item,ctx)).join(''):spRenderState('empty',{title:lfT('流程没有节点','The workflow has no nodes'),message:lfT('冻结快照中的工作流未配置节点。','The workflow in the frozen snapshot has no nodes configured.')})}</div>
   </section>`);
   return parts.join('');
 }
@@ -928,25 +931,25 @@ function renderSchedulePlans(){
     if(moreWrap)moreWrap.hidden=true;
   };
   if(spState.forbidden){
-    finish(spRenderState('forbidden',{title:'没有权限查看计划',message:spState.error||'当前账号无权查看该项目的计划。',actionHtml:'<button type="button" class="button ghost small" data-sp-action="retry-plans">重新加载</button>'}),'');
+    finish(spRenderState('forbidden',{title:lfT('没有权限查看计划','No permission to view plans'),message:spState.error||lfT('当前账号无权查看该项目的计划。','This account cannot view plans in this project.'),actionHtml:`<button type="button" class="button ghost small" data-sp-action="retry-plans">${lfT('重新加载','Reload')}</button>`}),'');
     return;
   }
   if(spState.error&&!spState.items.length){
-    finish(spRenderState('error',{title:'计划加载失败',message:spState.error,actionHtml:'<button type="button" class="button ghost small" data-sp-action="retry-plans">重新加载</button>'}),'');
+    finish(spRenderState('error',{title:lfT('计划加载失败','Failed to load plans'),message:spState.error,actionHtml:`<button type="button" class="button ghost small" data-sp-action="retry-plans">${lfT('重新加载','Reload')}</button>`}),'');
     return;
   }
   if(spState.loading&&!spState.items.length){
-    finish(spRenderState('loading',{title:'正在加载计划…',message:'正在获取计划、触发配置与最近运行。'}),'');
+    finish(spRenderState('loading',{title:lfT('正在加载计划…','Loading plans…'),message:lfT('正在获取计划、触发配置与最近运行。','Fetching plans, trigger settings, and latest runs.')}),'');
     return;
   }
   if(!spState.items.length){
     const filtered=!!(spState.filters.search||spState.filters.status||spState.filters.includeArchived);
     finish(spRenderState('empty',{
-      title:filtered?'没有匹配的计划':'还没有计划',
-      message:filtered?'调整搜索关键词或筛选条件，或新建一个计划。':'创建第一个计划，按 Cron 或固定间隔自动运行已发布的 LOOP。',
+      title:filtered?lfT('没有匹配的计划','No matching plans'):lfT('还没有计划','No plans yet'),
+      message:filtered?lfT('调整搜索关键词或筛选条件，或新建一个计划。','Adjust the search or filters, or create a new plan.'):lfT('创建第一个计划，按 Cron 或固定间隔自动运行已发布的 LOOP。','Create your first plan to run a published LOOP on a Cron schedule or fixed interval.'),
       actionHtml:filtered
-        ?'<button type="button" class="button ghost small" data-sp-action="clear-filters">清除筛选</button>'
-        :'<button type="button" class="button primary small" data-sp-action="new-plan">新建计划</button>',
+        ?`<button type="button" class="button ghost small" data-sp-action="clear-filters">${lfT('清除筛选','Clear filters')}</button>`
+        :`<button type="button" class="button primary small" data-sp-action="new-plan">${lfT('新建计划','New plan')}</button>`,
     }),'');
     return;
   }
@@ -954,7 +957,7 @@ function renderSchedulePlans(){
   const total=spState.total||spState.items.length;
   const enabledCount=spState.items.filter(p=>p.enabled&&!p.archivedAt).length;
   if(summaryEl){
-    summaryEl.innerHTML=`<span class="sp-summary-item">共 <b>${total}</b> 个计划</span><span class="sp-summary-item">当前列表已启用 <b>${enabledCount}</b> 个</span><span class="sp-summary-item">时区 <b>${SP_TIMEZONE}</b></span>${spState.loading?'<span class="sp-summary-item sp-summary-loading">正在刷新…</span>':''}`;
+    summaryEl.innerHTML=lfT(`<span class="sp-summary-item">共 <b>${total}</b> 个计划</span><span class="sp-summary-item">当前列表已启用 <b>${enabledCount}</b> 个</span><span class="sp-summary-item">时区 <b>${SP_TIMEZONE}</b></span>${spState.loading?'<span class="sp-summary-item sp-summary-loading">正在刷新…</span>':''}`,`<span class="sp-summary-item"><b>${total}</b> plan${total===1?'':'s'} in total</span><span class="sp-summary-item"><b>${enabledCount}</b> enabled in this list</span><span class="sp-summary-item">Timezone <b>${SP_TIMEZONE}</b></span>${spState.loading?'<span class="sp-summary-item sp-summary-loading">Refreshing…</span>':''}`);
   }
   listEl.innerHTML=spRenderPlanList(spState.items,{latest:spState.latest,latestPending:spState.latestPending,latestError:spState.latestError,busy:spState.busy});
   if(moreWrap){
@@ -962,7 +965,7 @@ function renderSchedulePlans(){
   }
   if(moreBtn){
     moreBtn.disabled=!!spState.loadingMore;
-    moreBtn.textContent=spState.loadingMore?'加载中…':'加载更多';
+    moreBtn.textContent=spState.loadingMore?lfT('加载中…','Loading…'):lfT('加载更多','Load more');
   }
 }
 
@@ -1042,10 +1045,10 @@ async function refreshSchedulePlans(opts={}){
     spState.loaded=false;
     if(spIsForbidden(err)){
       spState.forbidden=true;
-      spState.error=spApiError(err)||'没有权限查看计划';
+      spState.error=spApiError(err)||lfT('没有权限查看计划','No permission to view plans');
       spState.items=[];
     }else{
-      spState.error=spApiError(err)||'请求失败';
+      spState.error=spApiError(err)||lfT('请求失败','Request failed');
       if(!keep)spState.items=[];
     }
     renderSchedulePlans();
@@ -1073,7 +1076,7 @@ async function loadMoreSchedulePlans(){
   }catch(err){
     if(seq!==spState.seq)return;
     spState.loadingMore=false;
-    spSetPlanNotice(`加载更多失败：${spApiError(err)||'请求失败'}`,'error');
+    spSetPlanNotice(lfT(`加载更多失败：${spApiError(err)||'请求失败'}`,`Failed to load more: ${spApiError(err)||'Request failed'}`),'error');
     renderSchedulePlans();
   }
 }
@@ -1087,28 +1090,28 @@ function spClearFilters(){
 }
 function spHandlePlanActionError(err,actionLabel){
   if(spIsRevisionConflict(err)){
-    spSetPlanNotice(`${actionLabel}冲突：计划已被其他人修改，正在重新加载最新版本，请确认后重试。`,'warn');
-    spToast('计划版本已变化，已重新加载','warn');
+    spSetPlanNotice(lfT(`${actionLabel}冲突：计划已被其他人修改，正在重新加载最新版本，请确认后重试。`,`${actionLabel} conflict: the plan was changed by someone else. Reloading the latest version; review and try again.`),'warn');
+    spToast(lfT('计划版本已变化，已重新加载','The plan changed and was reloaded'),'warn');
     void refreshSchedulePlans({keep:true});
     return;
   }
   if(spIsPlanArchived(err)){
-    spSetPlanNotice(`计划已归档，无法${actionLabel}。`,'warn');
+    spSetPlanNotice(lfT(`计划已归档，无法${actionLabel}。`,`The plan is archived and cannot be ${actionLabel}.`),'warn');
     void refreshSchedulePlans({keep:true});
     return;
   }
   if(spIsPlanEnabled(err)){
-    spSetPlanNotice('请先禁用计划再删除。','warn');
-    spToast('请先禁用计划再删除','warn');
+    spSetPlanNotice(lfT('请先禁用计划再删除。','Disable the plan before deleting it.'),'warn');
+    spToast(lfT('请先禁用计划再删除','Disable the plan before deleting it'),'warn');
     return;
   }
   if(spIsForbidden(err)){
-    spSetPlanNotice(`无权限${actionLabel}：${spApiError(err)||'当前账号没有权限'}`,'error');
-    spToast('没有权限执行该操作','err');
+    spSetPlanNotice(lfT(`无权限${actionLabel}：${spApiError(err)||'当前账号没有权限'}`,`No permission to ${actionLabel}: ${spApiError(err)||'this account has no permission'}`),'error');
+    spToast(lfT('没有权限执行该操作','No permission to perform this action'),'err');
     return;
   }
-  spSetPlanNotice(`${actionLabel}失败：${spApiError(err)||'请求失败'}`,'error');
-  spToast(`${actionLabel}失败`,'err');
+  spSetPlanNotice(lfT(`${actionLabel}失败：${spApiError(err)||'请求失败'}`,`${actionLabel} failed: ${spApiError(err)||'Request failed'}`),'error');
+  spToast(lfT(`${actionLabel}失败`,`${actionLabel} failed`),'err');
 }
 
 async function spTogglePlan(plan){
@@ -1126,23 +1129,23 @@ async function spTogglePlan(plan){
     spReplacePlan(saved||{...plan,enabled:nextEnabled});
     spState.loaded=true;
     renderSchedulePlans();
-    const message=saved&&saved.enabled?'计划已启用':'计划已禁用';
-    spSetPlanNotice(`${message}：${(saved&&saved.name)||plan.name}`,'success');
+    const message=saved&&saved.enabled?lfT('计划已启用','Plan enabled'):lfT('计划已禁用','Plan disabled');
+    spSetPlanNotice(lfT(`${message}：${(saved&&saved.name)||plan.name}`,`${message}: ${(saved&&saved.name)||plan.name}`),'success');
     spToast(message,'ok');
     void spRefreshLatestForPlan(plan.id);
   }catch(err){
     spSetPlanBusy(plan.id,'toggle',false);
     renderSchedulePlans();
-    spHandlePlanActionError(err,nextEnabled?'启用计划':'禁用计划');
+    spHandlePlanActionError(err,nextEnabled?lfT('启用计划','Enable plan'):lfT('禁用计划','Disable plan'));
   }
 }
 async function spArchivePlan(plan){
   if(!plan||plan.archivedAt)return;
   if(typeof afConfirm==='function'){
     const ok=await afConfirm({
-      title:'归档计划',
-      message:`归档后计划“${plan.name||plan.id}”会立即禁用并停止自动触发，历史运行记录仍保留。`,
-      confirmText:'归档计划',
+      title:lfT('归档计划','Archive plan'),
+      message:lfT(`归档后计划“${plan.name||plan.id}”会立即禁用并停止自动触发，历史运行记录仍保留。`,`Archiving plan “${plan.name||plan.id}” will disable it and stop automatic triggers immediately; run history is kept.`),
+      confirmText:lfT('归档计划','Archive plan'),
       danger:true,
       isDanger:true,
     });
@@ -1159,27 +1162,27 @@ async function spArchivePlan(plan){
     spSetPlanBusy(plan.id,'archive',false);
     spReplacePlan(saved||{...plan,enabled:false,archivedAt:new Date().toISOString()});
     renderSchedulePlans();
-    spSetPlanNotice(`计划已归档：${(saved&&saved.name)||plan.name}`,'success');
-    spToast('计划已归档','ok');
+    spSetPlanNotice(lfT(`计划已归档：${(saved&&saved.name)||plan.name}`,`Plan archived: ${(saved&&saved.name)||plan.name}`),'success');
+    spToast(lfT('计划已归档','Plan archived'),'ok');
     void refreshSchedulePlans({keep:true});
   }catch(err){
     spSetPlanBusy(plan.id,'archive',false);
     renderSchedulePlans();
-    spHandlePlanActionError(err,'归档计划');
+    spHandlePlanActionError(err,lfT('归档计划','Archive plan'));
   }
 }
 async function spDeletePlan(plan){
   if(!plan)return;
   if(plan.enabled&&!plan.archivedAt){
-    spSetPlanNotice('请先禁用计划再删除。','warn');
-    spToast('请先禁用计划再删除','warn');
+    spSetPlanNotice(lfT('请先禁用计划再删除。','Disable the plan before deleting it.'),'warn');
+    spToast(lfT('请先禁用计划再删除','Disable the plan before deleting it'),'warn');
     return;
   }
   if(typeof afConfirm==='function'){
     const ok=await afConfirm({
-      title:'删除计划',
-      message:`确认删除计划“${plan.name||plan.id}”？此操作不可恢复。`,
-      confirmText:'确认删除',
+      title:lfT('删除计划','Delete plan'),
+      message:lfT(`确认删除计划“${plan.name||plan.id}”？此操作不可恢复。`,`Delete plan “${plan.name||plan.id}”? This cannot be undone.`),
+      confirmText:lfT('确认删除','Delete'),
       danger:true,
       isDanger:true,
     });
@@ -1203,26 +1206,26 @@ async function spDeletePlan(plan){
     if(spState.manualPlan&&spState.manualPlan.id===plan.id)spForceCloseSchedulePlanManual();
     if(spState.editing&&spState.editing.id===plan.id)spForceCloseSchedulePlanForm();
     renderSchedulePlans();
-    spSetPlanNotice(`计划已删除：${plan.name||plan.id}`,'success');
-    spToast('计划已删除','ok');
+    spSetPlanNotice(lfT(`计划已删除：${plan.name||plan.id}`,`Plan deleted: ${plan.name||plan.id}`),'success');
+    spToast(lfT('计划已删除','Plan deleted'),'ok');
     void refreshSchedulePlans({keep:true});
   }catch(err){
     spSetPlanBusy(plan.id,'delete',false);
     renderSchedulePlans();
     if(spIsPlanEnabled(err)){
-      spSetPlanNotice('请先禁用计划再删除。','warn');
-      spToast('请先禁用计划再删除','warn');
+      spSetPlanNotice(lfT('请先禁用计划再删除。','Disable the plan before deleting it.'),'warn');
+      spToast(lfT('请先禁用计划再删除','Disable the plan before deleting it'),'warn');
       void refreshSchedulePlans({keep:true});
       return;
     }
-    spHandlePlanActionError(err,'删除计划');
+    spHandlePlanActionError(err,lfT('删除计划','Delete plan'));
   }
 }
 
 function spWorkflowOptionLabel(w){
-  const bits=[String(w.name||w.id||'未命名 LOOP')];
-  if(w.generic)bits.push('通用');
-  else if(w.shared)bits.push('共享');
+  const bits=[String(w.name||w.id||lfT('未命名 LOOP','Unnamed LOOP'))];
+  if(w.generic)bits.push(lfT('通用','Generic'));
+  else if(w.shared)bits.push(lfT('共享','Shared'));
   if(Number(w.version))bits.push(`v${Number(w.version)}`);
   return bits.join(' · ');
 }
@@ -1252,15 +1255,15 @@ function spPopulateProjectOptions(selectedId){
   if(!selected&&list.length)selected=list[0].id;
   select.innerHTML=list.length
     ?list.map(p=>`<option value="${escapeHTML(p.id)}">${escapeHTML(p.name)}</option>`).join('')
-    :'<option value="">请选择项目</option>';
+    :`<option value="">${lfT('请选择项目','Select a project')}</option>`;
   if(selected)select.value=selected;
 }
 function spPopulateWorkflowOptions(projectId,selectedId,editingPlan){
   const select=spEl('spPlanWorkflow');
   if(!select)return;
   const available=spAvailableWorkflows(spState.workflows||[],projectId,editingPlan);
-  select.innerHTML='<option value="">请选择已发布的 LOOP</option>'+available.map(w=>{
-    const label=w._currentSnapshot?`${w.name||w.id}（当前快照，非已发布）`:spWorkflowOptionLabel(w);
+  select.innerHTML=`<option value="">${lfT('请选择已发布的 LOOP','Select a published LOOP')}</option>`+available.map(w=>{
+    const label=w._currentSnapshot?lfT(`${w.name||w.id}（当前快照，非已发布）`,`${w.name||w.id} (current snapshot, not published)`):spWorkflowOptionLabel(w);
     return `<option value="${escapeHTML(w.id)}">${escapeHTML(label)}</option>`;
   }).join('');
   select.value=String(selectedId||'');
@@ -1298,17 +1301,17 @@ function spParameterRowHTML(param,index){
   const rawRef=String(p.secretRef||'');
   const secret=!!p.secret||!!rawRef.trim();
   const type=String(p.type||'string');
-  const typeOptions=[['string','文本'],['integer','整数'],['number','数字'],['boolean','布尔']]
+  const typeOptions=[['string',lfT('文本','Text')],['integer',lfT('整数','Integer')],['number',lfT('数字','Number')],['boolean',lfT('布尔','Boolean')]]
     .map(([value,label])=>`<option value="${value}"${type===value?' selected':''}>${label}</option>`).join('');
   return `<div class="sp-param-row" data-sp-param-row data-index="${Number(index)||0}">
     <div class="sp-param-grid">
-      <label class="sp-field"><span class="sp-label">参数名</span><input class="input" data-sp-param-field="name" value="${escapeHTML(p.name||'')}" placeholder="如 target_env" autocomplete="off" spellcheck="false"></label>
-      <label class="sp-field"><span class="sp-label">显示名称</span><input class="input" data-sp-param-field="label" value="${escapeHTML(p.label||'')}" placeholder="可选" autocomplete="off"></label>
-      <label class="sp-field"><span class="sp-label">类型</span><select class="select" data-sp-param-field="type"${secret?' disabled':''}>${typeOptions}</select></label>
-      <div class="sp-param-checks"><label class="sp-check"><input type="checkbox" data-sp-param-field="required"${p.required?' checked':''}><span>必填</span></label><label class="sp-check"><input type="checkbox" data-sp-param-field="secret"${secret?' checked':''}><span>机密引用</span></label><button type="button" class="button ghost small sp-danger" data-sp-action="remove-param">移除</button></div>
+      <label class="sp-field"><span class="sp-label">${lfT('参数名','Parameter name')}</span><input class="input" data-sp-param-field="name" value="${escapeHTML(p.name||'')}" placeholder="${escapeHTML(lfT('如 target_env','e.g. target_env'))}" autocomplete="off" spellcheck="false"></label>
+      <label class="sp-field"><span class="sp-label">${lfT('显示名称','Display name')}</span><input class="input" data-sp-param-field="label" value="${escapeHTML(p.label||'')}" placeholder="${escapeHTML(lfT('可选','Optional'))}" autocomplete="off"></label>
+      <label class="sp-field"><span class="sp-label">${lfT('类型','Type')}</span><select class="select" data-sp-param-field="type"${secret?' disabled':''}>${typeOptions}</select></label>
+      <div class="sp-param-checks"><label class="sp-check"><input type="checkbox" data-sp-param-field="required"${p.required?' checked':''}><span>${lfT('必填','Required')}</span></label><label class="sp-check"><input type="checkbox" data-sp-param-field="secret"${secret?' checked':''}><span>${lfT('机密引用','Secret reference')}</span></label><button type="button" class="button ghost small sp-danger" data-sp-action="remove-param">${lfT('移除','Remove')}</button></div>
     </div>
-    <div class="sp-param-default-wrap"${secret?' hidden':''}><label class="sp-field"><span class="sp-label">默认值</span><input class="input" data-sp-param-field="default" value="${escapeHTML(secret?'':(p.default||''))}" placeholder="可选；布尔值填 true / false" autocomplete="off"></label></div>
-    <div class="sp-param-secret-wrap"${secret?'':' hidden'}><label class="sp-field"><span class="sp-label">秘密引用</span><input class="input" data-sp-param-field="secretRef" value="${escapeHTML(rawRef)}" placeholder="\${secret:NAME} 或 NAME" autocomplete="off" spellcheck="false"></label><small class="sp-hint">仅保存秘密引用，绝不保存或显示明文。机密参数不可填写默认值。</small></div>
+    <div class="sp-param-default-wrap"${secret?' hidden':''}><label class="sp-field"><span class="sp-label">${lfT('默认值','Default value')}</span><input class="input" data-sp-param-field="default" value="${escapeHTML(secret?'':(p.default||''))}" placeholder="${escapeHTML(lfT('可选；布尔值填 true / false','Optional; use true / false for booleans'))}" autocomplete="off"></label></div>
+    <div class="sp-param-secret-wrap"${secret?'':' hidden'}><label class="sp-field"><span class="sp-label">${lfT('秘密引用','Secret reference')}</span><input class="input" data-sp-param-field="secretRef" value="${escapeHTML(rawRef)}" placeholder="${escapeHTML(lfT('\${secret:NAME} 或 NAME','\${secret:NAME} or NAME'))}" autocomplete="off" spellcheck="false"></label><small class="sp-hint">${lfT('仅保存秘密引用，绝不保存或显示明文。机密参数不可填写默认值。','Only the secret reference is stored; plaintext is never saved or displayed. Secret parameters cannot have a default value.')}</small></div>
   </div>`;
 }
 function spUpdateParamsEmpty(){
@@ -1372,7 +1375,7 @@ function spShowFormBusy(busy){
   const btn=spEl('spSavePlan');
   if(btn){
     btn.disabled=!!busy;
-    btn.textContent=busy?'保存中…':(spState.editing?'保存修改':'创建计划');
+    btn.textContent=busy?lfT('保存中…','Saving…'):(spState.editing?lfT('保存修改','Save changes'):lfT('创建计划','Create plan'));
   }
 }
 function spClearFormNotice(){
@@ -1384,13 +1387,13 @@ function spShowFormErrors(errors){
   spState.formConflictActive=false;
   const notice=spEl('schedulePlanFormNotice');
   if(!spApplyNotice(notice,'sp-form-notice','error','error',true))return;
-  notice.innerHTML=`<b>无法保存计划</b>${spRenderErrorList(list)}`;
+  notice.innerHTML=`<b>${lfT('无法保存计划','Could not save plan')}</b>${spRenderErrorList(list)}`;
 }
 function spShowFormConflictNotice(){
   spState.formConflictActive=true;
   const notice=spEl('schedulePlanFormNotice');
   if(!spApplyNotice(notice,'sp-form-notice','warn','warn',true))return;
-  notice.innerHTML='<b>保存冲突</b><p>计划已被其他人修改，本次修改尚未保存。请加载最新版本，重新应用修改后再保存。</p><div class="sp-form-notice-actions"><button type="button" class="button ghost small" data-sp-action="reload-conflict">加载最新版本</button></div>';
+  notice.innerHTML=`<b>${lfT('保存冲突','Save conflict')}</b><p>${lfT('计划已被其他人修改，本次修改尚未保存。请加载最新版本，重新应用修改后再保存。','The plan was changed by someone else and your changes are not saved. Load the latest version, reapply your changes, and save again.')}</p><div class="sp-form-notice-actions"><button type="button" class="button ghost small" data-sp-action="reload-conflict">${lfT('加载最新版本','Load latest version')}</button></div>`;
 }
 function spFillPlanForm(plan){
   const editing=!!plan;
@@ -1425,10 +1428,10 @@ function spFillPlanForm(plan){
   const previewEl=spEl('spTriggerPreview');
   if(previewEl){
     if(editing&&(String(plan.cron||'').trim()||Number(plan.intervalSec)>0)){
-      previewEl.innerHTML='<span class="sp-hint">正在计算下次触发时间…</span>';
+      previewEl.innerHTML=`<span class="sp-hint">${lfT('正在计算下次触发时间…','Calculating next trigger time…')}</span>`;
       scheduleTriggerPreview(0);
     }else{
-      previewEl.innerHTML='<span class="sp-hint">填写 Cron 或间隔后预览接下来的触发时间。</span>';
+      previewEl.innerHTML=`<span class="sp-hint">${lfT('填写 Cron 或间隔后预览接下来的触发时间。','Enter a Cron expression or interval to preview the next trigger times.')}</span>`;
     }
   }
   spClearFormNotice();
@@ -1449,8 +1452,8 @@ async function spEnsureWorkflows(force=false){
 }
 async function openSchedulePlanForm(plan){
   if(plan&&plan.archivedAt){
-    spSetPlanNotice('已归档的计划不能编辑。','warn');
-    spToast('已归档的计划不能编辑','warn');
+    spSetPlanNotice(lfT('已归档的计划不能编辑。','Archived plans cannot be edited.'),'warn');
+    spToast(lfT('已归档的计划不能编辑','Archived plans cannot be edited'),'warn');
     return;
   }
   spState.formSeq=(spState.formSeq||0)+1;
@@ -1461,7 +1464,7 @@ async function openSchedulePlanForm(plan){
   spShowFormBusy(false);
   const dialog=spEl('schedulePlanDialog');
   const title=spEl('schedulePlanDialogTitle');
-  if(title)title.textContent=plan?'编辑计划':'新建计划';
+  if(title)title.textContent=plan?lfT('编辑计划','Edit plan'):lfT('新建计划','New plan');
   if(dialog){dialog.hidden=false;dialog.setAttribute('aria-hidden','false');}
   spSyncModalBody();
   try{await spEnsureWorkflows(true);}catch(_){}
@@ -1469,7 +1472,7 @@ async function openSchedulePlanForm(plan){
   spFillPlanForm(plan||null);
   const wfs=spState.workflows||[];
   const available=spAvailableWorkflows(wfs,String(spEl('spPlanProject')?.value||''),plan||null);
-  if(!available.length)spShowFormErrors(['没有可选的已发布 LOOP，请先在流程模板中发布一个 LOOP。']);
+  if(!available.length)spShowFormErrors([lfT('没有可选的已发布 LOOP，请先在流程模板中发布一个 LOOP。','No published LOOP is available. Publish a LOOP in Workflow templates first.')]);
   setTimeout(()=>{spEl('spPlanName')?.focus()},0);
 }
 function spForceCloseSchedulePlanForm(){
@@ -1489,9 +1492,9 @@ async function spRequestCloseSchedulePlanForm(){
   if(spState.formDirty||spState.formConflictActive){
     if(typeof afConfirm==='function'){
       const ok=await afConfirm({
-        title:'放弃未保存的修改？',
-        message:'关闭后当前计划表单中的修改会丢失。',
-        confirmText:'放弃修改',
+        title:lfT('放弃未保存的修改？','Discard unsaved changes?'),
+        message:lfT('关闭后当前计划表单中的修改会丢失。','Closing this plan form will lose your changes.'),
+        confirmText:lfT('放弃修改','Discard changes'),
         danger:true,
         isDanger:true,
       });
@@ -1517,18 +1520,18 @@ async function refreshTriggerPreview(){
   const seq=++spState.previewSeq;
   let validationError='';
   if(triggerType==='cron'){
-    if(!cron){previewEl.innerHTML='<span class="sp-hint">填写 Cron 表达式后预览接下来的触发时间。</span>';return;}
+    if(!cron){previewEl.innerHTML=`<span class="sp-hint">${lfT('填写 Cron 表达式后预览接下来的触发时间。','Enter a Cron expression to preview the next trigger times.')}</span>`;return;}
     validationError=spValidateCronExpr(cron);
   }else{
-    if(intervalSec<=0){previewEl.innerHTML='<span class="sp-hint">填写间隔秒数后预览接下来的触发时间。</span>';return;}
-    if(intervalSec<SP_MIN_INTERVAL_SEC)validationError=`触发间隔至少 ${SP_MIN_INTERVAL_SEC} 秒`;
-    else if(intervalSec>SP_MAX_INTERVAL_SEC)validationError=`触发间隔不能超过 ${SP_MAX_INTERVAL_SEC} 秒`;
+    if(intervalSec<=0){previewEl.innerHTML=`<span class="sp-hint">${lfT('填写间隔秒数后预览接下来的触发时间。','Enter an interval in seconds to preview the next trigger times.')}</span>`;return;}
+    if(intervalSec<SP_MIN_INTERVAL_SEC)validationError=lfT(`触发间隔至少 ${SP_MIN_INTERVAL_SEC} 秒`,`Trigger interval must be at least ${SP_MIN_INTERVAL_SEC} seconds`);
+    else if(intervalSec>SP_MAX_INTERVAL_SEC)validationError=lfT(`触发间隔不能超过 ${SP_MAX_INTERVAL_SEC} 秒`,`Trigger interval cannot exceed ${SP_MAX_INTERVAL_SEC} seconds`);
   }
   if(validationError){
     previewEl.innerHTML=`<span class="sp-preview-error">${escapeHTML(validationError)}</span>`;
     return;
   }
-  previewEl.innerHTML='<span class="sp-hint">正在计算下次触发时间…</span>';
+  previewEl.innerHTML=`<span class="sp-hint">${lfT('正在计算下次触发时间…','Calculating next trigger time…')}</span>`;
   try{
     const res=await api('/api/schedule-plans/preview',{
       method:'POST',
@@ -1540,19 +1543,19 @@ async function refreshTriggerPreview(){
     previewEl.innerHTML=spTriggerPreviewHTML(next,res?.timezone);
   }catch(err){
     if(seq!==spState.previewSeq)return;
-    previewEl.innerHTML=`<span class="sp-preview-error">${escapeHTML(spApiError(err)||'无法计算触发时间')}</span>`;
+    previewEl.innerHTML=`<span class="sp-preview-error">${escapeHTML(spApiError(err)||lfT('无法计算触发时间','Unable to calculate trigger times'))}</span>`;
   }
 }
 function spTriggerPreviewHTML(next,timezone){
-  if(!Array.isArray(next)||!next.length)return '<span class="sp-preview-error">未来一年内没有可触发时间</span>';
-  return `<div class="sp-preview-head"><b>接下来 ${next.length} 次触发</b><span>${escapeHTML(timezone||SP_TIMEZONE)}</span></div><ol class="sp-preview-times">${next.map(item=>`<li><time datetime="${escapeHTML(String(item))}">${escapeHTML(spFormatTime(item))}</time></li>`).join('')}</ol>`;
+  if(!Array.isArray(next)||!next.length)return `<span class="sp-preview-error">${lfT('未来一年内没有可触发时间','No trigger times in the next year')}</span>`;
+  return `<div class="sp-preview-head"><b>${lfT(`接下来 ${next.length} 次触发`,`Next ${next.length} trigger${next.length===1?'':'s'}`)}</b><span>${escapeHTML(timezone||SP_TIMEZONE)}</span></div><ol class="sp-preview-times">${next.map(item=>`<li><time datetime="${escapeHTML(String(item))}">${escapeHTML(spFormatTime(item))}</time></li>`).join('')}</ol>`;
 }
 async function spCheckTriggerBeforeSave(payload){
   if(payload.cron){
     const cronError=spValidateCronExpr(payload.cron);
     if(cronError)return {ok:false,message:cronError};
   }else if(Number(payload.intervalSec)<SP_MIN_INTERVAL_SEC||Number(payload.intervalSec)>SP_MAX_INTERVAL_SEC){
-    return {ok:false,message:`触发间隔需在 ${SP_MIN_INTERVAL_SEC}–${SP_MAX_INTERVAL_SEC} 秒之间`};
+    return {ok:false,message:lfT(`触发间隔需在 ${SP_MIN_INTERVAL_SEC}–${SP_MAX_INTERVAL_SEC} 秒之间`,`Trigger interval must be between ${SP_MIN_INTERVAL_SEC} and ${SP_MAX_INTERVAL_SEC} seconds`)};
   }
   try{
     const res=await api('/api/schedule-plans/preview',{
@@ -1560,11 +1563,11 @@ async function spCheckTriggerBeforeSave(payload){
       silent:true,
       body:JSON.stringify({cron:payload.cron||'',intervalSec:Number(payload.intervalSec)||0,count:1}),
     });
-    if(!Array.isArray(res?.next)||!res.next.length)return {ok:false,message:'所选触发规则在未来一年内没有可触发时间'};
+    if(!Array.isArray(res?.next)||!res.next.length)return {ok:false,message:lfT('所选触发规则在未来一年内没有可触发时间','The selected trigger rule has no trigger times in the next year')};
     return {ok:true};
   }catch(err){
     const code=String(err?.code||'');
-    if(code==='invalid_trigger'||code==='invalid_query'||code==='invalid_json')return {ok:false,message:spApiError(err)||'触发规则无效'};
+    if(code==='invalid_trigger'||code==='invalid_query'||code==='invalid_json')return {ok:false,message:spApiError(err)||lfT('触发规则无效','Invalid trigger rule')};
     return {ok:true};
   }
 }
@@ -1587,7 +1590,7 @@ async function spSubmitSchedulePlanForm(e){
     if(!check||!check.ok){
       spState.formSaving=false;
       spShowFormBusy(false);
-      spShowFormErrors([check&&check.message?check.message:'触发规则无效']);
+      spShowFormErrors([check&&check.message?check.message:lfT('触发规则无效','Invalid trigger rule')]);
       return;
     }
     let saved;
@@ -1603,8 +1606,8 @@ async function spSubmitSchedulePlanForm(e){
     spForceCloseSchedulePlanForm();
     if(finalPlan.id)spReplacePlan(finalPlan);
     renderSchedulePlans();
-    const action=existing?'计划已保存':'计划已创建';
-    spSetPlanNotice(`${action}：${finalPlan.name||payload.name}`,'success');
+    const action=existing?lfT('计划已保存','Plan saved'):lfT('计划已创建','Plan created');
+    spSetPlanNotice(lfT(`${action}：${finalPlan.name||payload.name}`,`${action}: ${finalPlan.name||payload.name}`),'success');
     spToast(action,'ok');
     void refreshSchedulePlans({keep:true});
   }catch(err){
@@ -1624,15 +1627,15 @@ async function spSubmitSchedulePlanForm(e){
       return;
     }
     if(spIsForbidden(err)){
-      spShowFormErrors([`无权限保存计划：${spApiError(err)||'当前账号没有权限'}`]);
+      spShowFormErrors([lfT(`无权限保存计划：${spApiError(err)||'当前账号没有权限'}`,`No permission to save the plan: ${spApiError(err)||'this account has no permission'}`)]);
       return;
     }
     if(spIsPlanArchived(err)){
-      spShowFormErrors(['计划已归档，无法保存。']);
+      spShowFormErrors([lfT('计划已归档，无法保存。','The plan is archived and cannot be saved.')]);
       void refreshSchedulePlans({keep:true});
       return;
     }
-    spShowFormErrors([`保存失败：${spApiError(err)||'请求失败'}`]);
+    spShowFormErrors([lfT(`保存失败：${spApiError(err)||'请求失败'}`,`Save failed: ${spApiError(err)||'Request failed'}`)]);
   }
 }
 async function spReloadConflictPlan(){
@@ -1647,7 +1650,7 @@ async function spReloadConflictPlan(){
       latest=await api(`/api/schedule-plans/${encodeURIComponent(current.id)}`,{silent:true});
     }
     if(seq!==spState.formSeq)return;
-    if(!latest||!latest.id){spShowFormErrors(['无法读取最新计划版本，请稍后重试。']);return;}
+    if(!latest||!latest.id){spShowFormErrors([lfT('无法读取最新计划版本，请稍后重试。','Unable to load the latest plan version. Try again later.')]);return;}
     spState.formSaving=false;
     spShowFormBusy(false);
     spState.conflictPlan=null;
@@ -1656,12 +1659,12 @@ async function spReloadConflictPlan(){
     spFillPlanForm(latest);
     renderSchedulePlans();
     spClearFormNotice();
-    spSetPlanNotice(`已加载最新计划版本：${latest.name||latest.id}，请重新应用修改后再保存。`,'info');
+    spSetPlanNotice(lfT(`已加载最新计划版本：${latest.name||latest.id}，请重新应用修改后再保存。`,`Loaded the latest plan version: ${latest.name||latest.id}. Reapply your changes before saving.`),'info');
   }catch(err){
     if(seq!==spState.formSeq)return;
     spState.formSaving=false;
     spShowFormBusy(false);
-    spShowFormErrors([`加载最新版本失败：${spApiError(err)||'请求失败'}`]);
+    spShowFormErrors([lfT(`加载最新版本失败：${spApiError(err)||'请求失败'}`,`Failed to load the latest version: ${spApiError(err)||'Request failed'}`)]);
   }
 }
 function spHandleFormInput(e){
@@ -1711,19 +1714,19 @@ function spHandleFormChange(e){
 
 function spRenderManualParams(plan){
   const params=Array.isArray(plan?.parameters)?plan.parameters:[];
-  if(!params.length)return '<p class="sp-hint">此计划没有声明参数，将使用计划默认配置运行。</p>';
+  if(!params.length)return `<p class="sp-hint">${lfT('此计划没有声明参数，将使用计划默认配置运行。','This plan declares no parameters; it will run with the plan defaults.')}</p>`;
   return params.map(p=>{
     const name=String(p.name||'');
     const label=escapeHTML(p.label||name);
     const req=p.required?'<span class="sp-req" aria-hidden="true">*</span>':'';
     if(p.secret){
-      const safePlaceholder=p.secretRef?`留空沿用 ${p.secretRef}`:'只接受秘密引用，如 ${secret:NAME}';
-      return `<label class="sp-field"><span class="sp-label">${label}${req} <span class="sp-tag">机密引用</span></span><input class="input sp-secret-input" type="text" data-sp-run-param="${escapeHTML(name)}" placeholder="${escapeHTML(safePlaceholder)}" autocomplete="off" spellcheck="false" aria-label="${label}"><small class="sp-hint">仅接受秘密引用（如 \${secret:NAME} 或 NAME），不会提交或显示明文。</small></label>`;
+      const safePlaceholder=p.secretRef?lfT(`留空沿用 ${p.secretRef}`,`Leave blank to reuse ${p.secretRef}`):lfT('只接受秘密引用，如 ${secret:NAME}','Accepts only secret references, e.g. ${secret:NAME}');
+      return `<label class="sp-field"><span class="sp-label">${label}${req} <span class="sp-tag">${lfT('机密引用','Secret reference')}</span></span><input class="input sp-secret-input" type="text" data-sp-run-param="${escapeHTML(name)}" placeholder="${escapeHTML(safePlaceholder)}" autocomplete="off" spellcheck="false" aria-label="${label}"><small class="sp-hint">${lfT('仅接受秘密引用（如 ${secret:NAME} 或 NAME），不会提交或显示明文。','Accepts only secret references (such as ${secret:NAME} or NAME); plaintext is never submitted or displayed.')}</small></label>`;
     }
     const def=p.default==null?'':String(p.default);
     const type=String(p.type||'string');
-    const hint=def?`留空使用计划默认值 ${def}`:'留空使用计划默认配置';
-    return `<label class="sp-field"><span class="sp-label">${label}${req} <code class="sp-param-name">${escapeHTML(name)}</code> <span class="sp-tag">${escapeHTML(type)}</span></span><input class="input" type="text" data-sp-run-param="${escapeHTML(name)}" value="${escapeHTML(def)}" placeholder="${escapeHTML(def||(type==='boolean'?'true / false':type==='integer'?'整数':type==='number'?'数字':'可留空'))}" autocomplete="off"><small class="sp-hint">${escapeHTML(hint)}</small></label>`;
+    const hint=def?lfT(`留空使用计划默认值 ${def}`,`Leave blank to use the plan default ${def}`):lfT('留空使用计划默认配置','Leave blank to use the plan defaults');
+    return `<label class="sp-field"><span class="sp-label">${label}${req} <code class="sp-param-name">${escapeHTML(name)}</code> <span class="sp-tag">${escapeHTML(type)}</span></span><input class="input" type="text" data-sp-run-param="${escapeHTML(name)}" value="${escapeHTML(def)}" placeholder="${escapeHTML(def||(type==='boolean'?'true / false':type==='integer'?lfT('整数','Integer'):type==='number'?lfT('数字','Number'):lfT('可留空','Optional')))}" autocomplete="off"><small class="sp-hint">${escapeHTML(hint)}</small></label>`;
   }).join('');
 }
 function spSetManualNotice(message,tone='info'){
@@ -1731,7 +1734,7 @@ function spSetManualNotice(message,tone='info'){
   const el=spEl('spManualNotice');
   if(!spApplyNotice(el,'sp-form-notice',tone,'info',message))return;
   if(Array.isArray(message)){
-    el.innerHTML=`<b>请检查以下问题</b>${spRenderErrorList(message)}`;
+    el.innerHTML=`<b>${lfT('请检查以下问题','Check the following issues')}</b>${spRenderErrorList(message)}`;
   }else{
     el.innerHTML=`<span>${escapeHTML(message)}</span>`;
   }
@@ -1740,14 +1743,14 @@ function spShowManualBusy(busy){
   const btn=spEl('spSubmitManualRun');
   if(btn){
     btn.disabled=!!busy;
-    btn.textContent=busy?'正在提交…':'提交手动运行';
+    btn.textContent=busy?lfT('正在提交…','Submitting…'):lfT('提交手动运行','Submit manual run');
   }
 }
 function openSchedulePlanRun(plan){
   if(!plan)return;
   if(plan.archivedAt){
-    spSetPlanNotice('已归档的计划不能手动运行。','warn');
-    spToast('已归档的计划不能手动运行','warn');
+    spSetPlanNotice(lfT('已归档的计划不能手动运行。','Archived plans cannot be run manually.'),'warn');
+    spToast(lfT('已归档的计划不能手动运行','Archived plans cannot be run manually'),'warn');
     return;
   }
   spState.manualSeq=(spState.manualSeq||0)+1;
@@ -1757,9 +1760,9 @@ function openSchedulePlanRun(plan){
   spState.manualNotice=null;
   const dialog=spEl('schedulePlanManualDialog');
   const title=spEl('schedulePlanManualTitle');
-  if(title)title.textContent=`立即运行 · ${plan.name||plan.id}`;
+  if(title)title.textContent=lfT(`立即运行 · ${plan.name||plan.id}`,`Run now · ${plan.name||plan.id}`);
   const desc=spEl('schedulePlanManualDesc');
-  if(desc)desc.textContent='手动运行会立即创建一次计划运行；幂等键在本次弹窗内保持不变，重复提交不会重复创建。';
+  if(desc)desc.textContent=lfT('手动运行会立即创建一次计划运行；幂等键在本次弹窗内保持不变，重复提交不会重复创建。','A manual run creates a plan run immediately; the idempotency key stays the same in this dialog, so repeated submits will not create duplicates.');
   const paramsEl=spEl('spManualParams');
   if(paramsEl)paramsEl.innerHTML=spRenderManualParams(plan);
   const inputEl=spEl('spManualInput');if(inputEl)inputEl.value='';
@@ -1798,7 +1801,7 @@ async function spSubmitManualRun(e){
   }
   spState.manualBusy=true;
   spShowManualBusy(true);
-  spSetManualNotice('正在提交手动运行…','info');
+  spSetManualNotice(lfT('正在提交手动运行…','Submitting manual run…'),'info');
   const body={idempotencyKey:spState.manualKey,parameters:collected.parameters};
   if(collected.input)body.input=collected.input;
   try{
@@ -1807,8 +1810,8 @@ async function spSubmitManualRun(e){
     spState.manualBusy=false;
     spForceCloseSchedulePlanManual();
     const st=spPlanRunStatus(run?.status||'pending');
-    spSetPlanNotice(`手动运行已提交：${st.label}`,'success');
-    spToast('已提交手动运行','ok');
+    spSetPlanNotice(lfT(`手动运行已提交：${st.label}`,`Manual run submitted: ${st.label}`),'success');
+    spToast(lfT('已提交手动运行','Manual run submitted'),'ok');
     if(run&&run.id){
       spState.latest[plan.id]=run;
       spState.latestPending[plan.id]=false;
@@ -1824,10 +1827,10 @@ async function spSubmitManualRun(e){
     spState.manualBusy=false;
     spShowManualBusy(false);
     let message;
-    if(spIsForbidden(err))message=`无权限手动运行该计划：${spApiError(err)||'当前账号没有权限'}`;
-    else if(spIsPlanArchived(err))message='计划已归档，无法手动运行。';
-    else if(spIsSchedulerUnavailable(err))message='调度服务暂时不可用，请稍后重试；幂等键保持不变，重试不会重复创建运行。';
-    else message=`手动运行失败：${spApiError(err)||'请求失败'}（幂等键保持不变，可直接重试）`;
+    if(spIsForbidden(err))message=lfT(`无权限手动运行该计划：${spApiError(err)||'当前账号没有权限'}`,`No permission to run this plan manually: ${spApiError(err)||'this account has no permission'}`);
+    else if(spIsPlanArchived(err))message=lfT('计划已归档，无法手动运行。','The plan is archived and cannot be run manually.');
+    else if(spIsSchedulerUnavailable(err))message=lfT('调度服务暂时不可用，请稍后重试；幂等键保持不变，重试不会重复创建运行。','The scheduler is temporarily unavailable. Try again later; the idempotency key stays the same, so retrying will not create a duplicate run.');
+    else message=lfT(`手动运行失败：${spApiError(err)||'请求失败'}（幂等键保持不变，可直接重试）`,`Manual run failed: ${spApiError(err)||'Request failed'} (the idempotency key stays the same, so you can retry directly)`);
     spSetManualNotice(message,'error');
   }
 }
@@ -1915,10 +1918,10 @@ async function loadSchedulePlanHistory(opts={}){
     spState.historyLoadingMore=false;
     if(spIsForbidden(err)){
       spState.historyForbidden=true;
-      spState.historyError=spApiError(err)||'没有权限查看运行历史';
+      spState.historyError=spApiError(err)||lfT('没有权限查看运行历史','No permission to view run history');
       if(!append)spState.historyRuns=[];
     }else{
-      spState.historyError=spApiError(err)||'加载运行历史失败';
+      spState.historyError=spApiError(err)||lfT('加载运行历史失败','Failed to load run history');
       if(!append)spState.historyRuns=[];
     }
     renderSchedulePlanHistory();
@@ -1927,7 +1930,7 @@ async function loadSchedulePlanHistory(opts={}){
 function renderSchedulePlanHistory(){
   const plan=spState.historyPlan;
   const title=spEl('schedulePlanHistoryTitle');
-  if(title)title.textContent=plan?`运行历史 · ${plan.name||plan.id}`:'运行历史';
+  if(title)title.textContent=plan?lfT(`运行历史 · ${plan.name||plan.id}`,`Run history · ${plan.name||plan.id}`):lfT('运行历史','Run history');
   const stateEl=spEl('spHistoryState');
   const listEl=spEl('spHistoryList');
   const moreWrap=spEl('spHistoryLoadMoreWrap');
@@ -1943,47 +1946,49 @@ function renderSchedulePlanHistory(){
   };
   if(!plan){finish('');return;}
   if(spState.historyForbidden){
-    finish(spRenderState('forbidden',{title:'没有权限查看运行历史',message:spState.historyError||'当前账号无权查看该计划的运行历史。',actionHtml:'<button type="button" class="button ghost small" data-sp-action="history-retry">重新加载</button>'}),'');
+    finish(spRenderState('forbidden',{title:lfT('没有权限查看运行历史','No permission to view run history'),message:spState.historyError||lfT('当前账号无权查看该计划的运行历史。','This account cannot view this plan’s run history.'),actionHtml:`<button type="button" class="button ghost small" data-sp-action="history-retry">${lfT('重新加载','Reload')}</button>`}),'');
     return;
   }
   if(spState.historyError&&!spState.historyRuns.length){
-    finish(spRenderState('error',{title:'运行历史加载失败',message:spState.historyError,actionHtml:'<button type="button" class="button ghost small" data-sp-action="history-retry">重新加载</button>'}),'');
+    finish(spRenderState('error',{title:lfT('运行历史加载失败','Failed to load run history'),message:spState.historyError,actionHtml:`<button type="button" class="button ghost small" data-sp-action="history-retry">${lfT('重新加载','Reload')}</button>`}),'');
     return;
   }
   if(spState.historyLoading&&!spState.historyRuns.length){
-    finish(spRenderState('loading',{title:'正在加载运行历史…',message:'正在获取该计划的运行记录。'}),'');
+    finish(spRenderState('loading',{title:lfT('正在加载运行历史…','Loading run history…'),message:lfT('正在获取该计划的运行记录。','Fetching this plan’s run records.')}),'');
     return;
   }
   if(!spState.historyRuns.length){
     finish(spRenderState('empty',{
-      title:spState.historyStatus?'没有符合条件的运行记录':'暂无运行记录',
-      message:spState.historyStatus?'调整状态筛选查看其他运行记录。':'该计划还没有运行记录；启用后将在下次触发时创建，也可以立即手动运行。',
+      title:spState.historyStatus?lfT('没有符合条件的运行记录','No matching run records'):lfT('暂无运行记录','No run records yet'),
+      message:spState.historyStatus?lfT('调整状态筛选查看其他运行记录。','Adjust the status filter to view other run records.'):lfT('该计划还没有运行记录；启用后将在下次触发时创建，也可以立即手动运行。','This plan has no run records yet; enable it to create one on the next trigger, or run it manually now.'),
     }),'');
     return;
   }
   stateEl.hidden=true;stateEl.innerHTML='';
-  if(summary)summary.textContent=`共 ${spState.historyTotal||spState.historyRuns.length} 条运行${spState.historyRuns.length<Number(spState.historyTotal||0)?` · 已显示 ${spState.historyRuns.length} 条`:''}`;
+  const historyTotal=spState.historyTotal||spState.historyRuns.length;
+  const shownSuffix=spState.historyRuns.length<Number(spState.historyTotal||0)?lfT(` · 已显示 ${spState.historyRuns.length} 条`,` · showing ${spState.historyRuns.length}`):'';
+  if(summary)summary.textContent=lfT(`共 ${historyTotal} 条运行${shownSuffix}`,`${historyTotal} run${historyTotal===1?'':'s'} in total${shownSuffix}`);
   listEl.innerHTML=spState.historyRuns.map(run=>spRenderRunRow(run,{planId:plan.id,cancelling:spState.cancellingRun===run.id})).join('');
   if(moreWrap)moreWrap.hidden=!spState.historyHasMore;
   if(moreBtn){
     moreBtn.disabled=!!spState.historyLoadingMore;
-    moreBtn.textContent=spState.historyLoadingMore?'加载中…':'加载更多';
+    moreBtn.textContent=spState.historyLoadingMore?lfT('加载中…','Loading…'):lfT('加载更多','Load more');
   }
 }
 async function spCancelRun(runId,planId){
   if(!runId||!planId||spState.cancellingRun)return;
   if(typeof afConfirm==='function'){
     const ok=await afConfirm({
-      title:'取消运行',
-      message:'确定取消这次计划运行？正在执行的节点会被中止。',
-      confirmText:'取消运行',
+      title:lfT('取消运行','Cancel run'),
+      message:lfT('确定取消这次计划运行？正在执行的节点会被中止。','Cancel this plan run? Running nodes will be aborted.'),
+      confirmText:lfT('取消运行','Cancel run'),
       danger:true,
       isDanger:true,
     });
     if(!ok)return;
   }
   spState.cancellingRun=runId;
-  spSetHistoryNotice('正在请求取消运行…','info');
+  spSetHistoryNotice(lfT('正在请求取消运行…','Requesting cancellation…'),'info');
   renderSchedulePlanHistory();
   try{
     const saved=await api(`/api/schedule-plans/${encodeURIComponent(planId)}/runs/${encodeURIComponent(runId)}/cancel`,{method:'POST',body:'{}'});
@@ -1991,15 +1996,15 @@ async function spCancelRun(runId,planId){
     const index=spState.historyRuns.findIndex(r=>r.id===runId);
     if(index>=0&&saved&&saved.id)spState.historyRuns.splice(index,1,saved);
     else if(index>=0&&saved)spState.historyRuns.splice(index,1,{...spState.historyRuns[index],...saved});
-    spSetHistoryNotice('已请求取消运行，稍后刷新查看最新状态。','success');
-    spToast('已请求取消运行','ok');
+    spSetHistoryNotice(lfT('已请求取消运行，稍后刷新查看最新状态。','Cancellation requested; refresh later for the latest status.'),'success');
+    spToast(lfT('已请求取消运行','Cancellation requested'),'ok');
     renderSchedulePlanHistory();
     void spRefreshLatestForPlan(planId);
   }catch(err){
     spState.cancellingRun='';
-    if(spIsForbidden(err))spSetHistoryNotice(`无权限取消运行：${spApiError(err)||'当前账号没有权限'}`,'error');
-    else if(spIsRevisionConflict(err))spSetHistoryNotice('运行状态已变化，正在重新加载历史。','warn');
-    else spSetHistoryNotice(`取消运行失败：${spApiError(err)||'请求失败'}`,'error');
+    if(spIsForbidden(err))spSetHistoryNotice(lfT(`无权限取消运行：${spApiError(err)||'当前账号没有权限'}`,`No permission to cancel the run: ${spApiError(err)||'this account has no permission'}`),'error');
+    else if(spIsRevisionConflict(err))spSetHistoryNotice(lfT('运行状态已变化，正在重新加载历史。','The run status changed; reloading history.'),'warn');
+    else spSetHistoryNotice(lfT(`取消运行失败：${spApiError(err)||'请求失败'}`,`Failed to cancel the run: ${spApiError(err)||'Request failed'}`),'error');
     renderSchedulePlanHistory();
     if(spIsRevisionConflict(err))void loadSchedulePlanHistory({append:false});
   }
@@ -2020,27 +2025,27 @@ function spSetTimelineNotice(message,tone='info'){
   el.textContent=message;
 }
 function spTimelineBusyLabel(busy){
-  return busy==='retry'?'正在从冻结快照创建新的运行…':busy==='cancel'?'正在请求取消运行…':busy==='approve'?'正在提交批准…':busy==='reject'?'正在提交打回…':busy==='refresh'?'正在刷新时间线…':'';
+  return busy==='retry'?lfT('正在从冻结快照创建新的运行…','Creating a new run from the frozen snapshot…'):busy==='cancel'?lfT('正在请求取消运行…','Requesting cancellation…'):busy==='approve'?lfT('正在提交批准…','Submitting approval…'):busy==='reject'?lfT('正在提交打回…','Submitting rework request…'):busy==='refresh'?lfT('正在刷新时间线…','Refreshing timeline…'):'';
 }
 function renderSchedulePlanTimeline(){
   const tl=spState.timeline;
   const title=spEl('schedulePlanTimelineTitle');
   const body=spEl('spTimelineBody');
   if(!title||!body)return;
-  if(!tl){title.textContent='运行时间线';body.innerHTML='';spSetTimelineNotice('');return;}
+  if(!tl){title.textContent=lfT('运行时间线','Run timeline');body.innerHTML='';spSetTimelineNotice('');return;}
   const ledger=tl.ledger;
-  const planName=(ledger&&(ledger.planName||(ledger.planSnapshot&&ledger.planSnapshot.name)))||tl.planName||tl.planId||'计划运行';
-  title.textContent=`运行时间线 · ${planName}`;
+  const planName=(ledger&&(ledger.planName||(ledger.planSnapshot&&ledger.planSnapshot.name)))||tl.planName||tl.planId||lfT('计划运行','Plan run');
+  title.textContent=lfT(`运行时间线 · ${planName}`,`Run timeline · ${planName}`);
   if(!ledger){
     if(tl.forbidden){
-      body.innerHTML=spRenderState('forbidden',{title:'没有权限查看运行时间线',message:tl.error||'当前账号无权查看该计划运行。',actionHtml:''});
+      body.innerHTML=spRenderState('forbidden',{title:lfT('没有权限查看运行时间线','No permission to view the run timeline'),message:tl.error||lfT('当前账号无权查看该计划运行。','This account cannot view this plan run.'),actionHtml:''});
       return;
     }
     if(tl.error){
-      body.innerHTML=spRenderState('error',{title:'运行时间线加载失败',message:tl.error,actionHtml:'<button type="button" class="button ghost small" data-sp-tl-action="refresh">重新加载</button>'});
+      body.innerHTML=spRenderState('error',{title:lfT('运行时间线加载失败','Failed to load the run timeline'),message:tl.error,actionHtml:`<button type="button" class="button ghost small" data-sp-tl-action="refresh">${lfT('重新加载','Reload')}</button>`});
       return;
     }
-    body.innerHTML=spRenderState('loading',{title:'正在加载运行时间线…',message:'正在获取计划运行快照、节点状态、日志和产物。'});
+    body.innerHTML=spRenderState('loading',{title:lfT('正在加载运行时间线…','Loading run timeline…'),message:lfT('正在获取计划运行快照、节点状态、日志和产物。','Fetching the plan run snapshot, node status, logs, and artifacts.')});
     return;
   }
   const busyLabel=spTimelineBusyLabel(tl.busy);
@@ -2104,7 +2109,7 @@ async function spLoadTimeline(opts={}){
       }catch(runErr){
         if(spState.timeline!==tl||tl.seq!==seq)return;
         tl.run=null;
-        tl.runError=spIsForbidden(runErr)?'没有权限查看关联的运行详情，节点日志与产物不可用。':(spApiError(runErr)||'加载关联运行失败');
+        tl.runError=spIsForbidden(runErr)?lfT('没有权限查看关联的运行详情，节点日志与产物不可用。','No permission to view the linked run details; node logs and artifacts are unavailable.'):(spApiError(runErr)||lfT('加载关联运行失败','Failed to load the linked run'));
       }
     }else{
       tl.run=null;
@@ -2116,7 +2121,7 @@ async function spLoadTimeline(opts={}){
     tl.loading=false;
     if(opts.silent&&tl.ledger){spScheduleTimelinePoll();return;}
     tl.forbidden=spIsForbidden(err);
-    tl.error=spApiError(err)||'加载运行时间线失败';
+    tl.error=spApiError(err)||lfT('加载运行时间线失败','Failed to load the run timeline');
     renderSchedulePlanTimeline();
   }
 }
@@ -2182,7 +2187,7 @@ async function spTimelineCancel(){
   const tl=spState.timeline;
   if(!tl||!tl.ledger||tl.busy)return;
   if(typeof afConfirm==='function'){
-    const ok=await afConfirm({title:'取消运行',message:'确定取消这次计划运行？正在执行的节点会被中止。',confirmText:'取消运行',danger:true,isDanger:true});
+    const ok=await afConfirm({title:lfT('取消运行','Cancel run'),message:lfT('确定取消这次计划运行？正在执行的节点会被中止。','Cancel this plan run? Running nodes will be aborted.'),confirmText:lfT('取消运行','Cancel run'),danger:true,isDanger:true});
     if(!ok)return;
   }
   if(spState.timeline!==tl||!spState.timeline.ledger)return;
@@ -2194,15 +2199,15 @@ async function spTimelineCancel(){
     if(spState.timeline!==tl)return;
     tl.busy='';
     if(saved&&saved.id)tl.ledger={...tl.ledger,...saved};
-    spSetTimelineNotice('已请求取消运行，稍后刷新查看最新状态。','success');
-    spToast('已请求取消运行','ok');
+    spSetTimelineNotice(lfT('已请求取消运行，稍后刷新查看最新状态。','Cancellation requested; refresh later for the latest status.'),'success');
+    spToast(lfT('已请求取消运行','Cancellation requested'),'ok');
     renderSchedulePlanTimeline();
     void spLoadTimeline({silent:true});
     if(tl.planId&&typeof spRefreshLatestForPlan==='function')void spRefreshLatestForPlan(tl.planId);
   }catch(err){
     if(spState.timeline!==tl)return;
     tl.busy='';
-    const message=spIsForbidden(err)?`无权限取消运行：${spApiError(err)||'当前账号没有权限'}`:`取消运行失败：${spApiError(err)||'请求失败'}`;
+    const message=spIsForbidden(err)?lfT(`无权限取消运行：${spApiError(err)||'当前账号没有权限'}`,`No permission to cancel the run: ${spApiError(err)||'this account has no permission'}`):lfT(`取消运行失败：${spApiError(err)||'请求失败'}`,`Failed to cancel the run: ${spApiError(err)||'Request failed'}`);
     spSetTimelineNotice(message,'error');
     renderSchedulePlanTimeline();
     if(spIsRevisionConflict(err))void spLoadTimeline({silent:true});
@@ -2212,7 +2217,7 @@ async function spTimelineRetry(){
   const tl=spState.timeline;
   if(!tl||!tl.ledger||tl.busy||tl.ledger.status!=='failed')return;
   if(typeof afConfirm==='function'){
-    const ok=await afConfirm({title:'从本次快照重跑',message:'将使用这次失败运行冻结的计划快照创建一个新的手动运行，原失败记录保持不变。',confirmText:'重跑',danger:false});
+    const ok=await afConfirm({title:lfT('从本次快照重跑','Re-run from this snapshot'),message:lfT('将使用这次失败运行冻结的计划快照创建一个新的手动运行，原失败记录保持不变。','Create a new manual run using the plan snapshot frozen for this failed run; the original failed record stays unchanged.'),confirmText:lfT('重跑','Re-run'),danger:false});
     if(!ok)return;
   }
   if(spState.timeline!==tl||!spState.timeline.ledger)return;
@@ -2225,7 +2230,7 @@ async function spTimelineRetry(){
     const created=await api(`/api/schedule-plans/${encodeURIComponent(tl.planId)}/runs/${encodeURIComponent(tl.runId)}/retry`,{method:'POST',body:JSON.stringify({idempotencyKey})});
     if(spState.timeline!==tl)return;
     tl.busy='';
-    spToast('已从冻结快照创建新的运行','ok');
+    spToast(lfT('已从冻结快照创建新的运行','Created a new run from the frozen snapshot'),'ok');
     if(sourcePlanId&&typeof spRefreshLatestForPlan==='function')void spRefreshLatestForPlan(sourcePlanId);
     if(created&&created.id){
       if(typeof history!=='undefined'&&history.replaceState)history.replaceState(null,'',`#/schedulePlans/runs/${encodeURIComponent(created.id)}`);
@@ -2237,9 +2242,9 @@ async function spTimelineRetry(){
     if(spState.timeline!==tl)return;
     tl.busy='';
     let message;
-    if(spIsForbidden(err))message=`无权限重跑计划运行：${spApiError(err)||'当前账号没有权限'}`;
-    else if(spIsRevisionConflict(err)||err&&err.status===409)message=`无法重跑该运行：${spApiError(err)||'运行状态不允许重跑'}`;
-    else message=`从快照重跑失败：${spApiError(err)||'请求失败'}`;
+    if(spIsForbidden(err))message=lfT(`无权限重跑计划运行：${spApiError(err)||'当前账号没有权限'}`,`No permission to re-run the plan run: ${spApiError(err)||'this account has no permission'}`);
+    else if(spIsRevisionConflict(err)||err&&err.status===409)message=lfT(`无法重跑该运行：${spApiError(err)||'运行状态不允许重跑'}`,`Cannot re-run this run: ${spApiError(err)||'the run status does not allow a re-run'}`);
+    else message=lfT(`从快照重跑失败：${spApiError(err)||'请求失败'}`,`Re-run from snapshot failed: ${spApiError(err)||'Request failed'}`);
     spSetTimelineNotice(message,'error');
     renderSchedulePlanTimeline();
   }
@@ -2248,16 +2253,16 @@ async function spTimelineApproval(nodeId,decision){
   const tl=spState.timeline;
   if(!tl||!tl.ledger||!nodeId||tl.busy)return;
   const runId=String(tl.ledger.runId||tl.run&&tl.run.id||'');
-  if(!runId){spSetTimelineNotice('该计划运行尚未创建关联执行，无法提交确认。','warn');return;}
+  if(!runId){spSetTimelineNotice(lfT('该计划运行尚未创建关联执行，无法提交确认。','This plan run has no linked execution yet, so approval cannot be submitted.'),'warn');return;}
   let reason='';
   if(decision==='reject'){
     if(typeof afPrompt==='function'){
-      const input=await afPrompt({title:'打回返工',message:'请输入打回原因：',defaultValue:'验证未通过，请修复后重新提交'});
+      const input=await afPrompt({title:lfT('打回返工','Request rework'),message:lfT('请输入打回原因：','Enter the reason for requesting rework:'),defaultValue:lfT('验证未通过，请修复后重新提交','Verification failed; fix the issues and resubmit')});
       if(input===null||input===undefined)return;
       reason=String(input).trim();
-      if(!reason){spSetTimelineNotice('打回返工需要填写原因。','warn');renderSchedulePlanTimeline();return;}
+      if(!reason){spSetTimelineNotice(lfT('打回返工需要填写原因。','A reason is required to request rework.'),'warn');renderSchedulePlanTimeline();return;}
     }else{
-      reason='验证未通过，请修复后重新提交';
+      reason=lfT('验证未通过，请修复后重新提交','Verification failed; fix the issues and resubmit');
     }
   }
   if(spState.timeline!==tl)return;
@@ -2269,19 +2274,19 @@ async function spTimelineApproval(nodeId,decision){
     await api(`/api/runs/${encodeURIComponent(runId)}/${decision}`,{method:'POST',body:JSON.stringify(body)});
     if(spState.timeline!==tl)return;
     tl.busy='';
-    spToast(decision==='approve'?'已批准该步骤':'已打回返工','ok');
-    spSetTimelineNotice(decision==='approve'?'已批准，节点将继续执行。':'已打回返工，节点将按配置返工。','success');
+    spToast(decision==='approve'?lfT('已批准该步骤','Step approved'):lfT('已打回返工','Rework requested'),'ok');
+    spSetTimelineNotice(decision==='approve'?lfT('已批准，节点将继续执行。','Approved; the node will continue.'):lfT('已打回返工，节点将按配置返工。','Rework requested; the node will rework as configured.'),'success');
     renderSchedulePlanTimeline();
     void spLoadTimeline({silent:true});
     if(tl.planId&&typeof spRefreshLatestForPlan==='function')void spRefreshLatestForPlan(tl.planId);
   }catch(err){
     if(spState.timeline!==tl)return;
     tl.busy='';
-    const actionLabel=decision==='approve'?'批准':'打回';
+    const actionLabel=decision==='approve'?lfT('批准','Approve'):lfT('打回','Request rework');
     let message;
-    if(spIsForbidden(err))message=`无权限${actionLabel}该步骤：${spApiError(err)||'只有具备权限的成员可以操作'}`;
-    else if(spIsRevisionConflict(err))message=`节点状态已变化，正在刷新：${spApiError(err)||''}`;
-    else message=`${actionLabel}失败：${spApiError(err)||'请求失败'}`;
+    if(spIsForbidden(err))message=lfT(`无权限${actionLabel}该步骤：${spApiError(err)||'只有具备权限的成员可以操作'}`,`No permission to ${actionLabel} this step: ${spApiError(err)||'only authorized members can do this'}`);
+    else if(spIsRevisionConflict(err))message=lfT(`节点状态已变化，正在刷新：${spApiError(err)||''}`,`Node status changed; refreshing: ${spApiError(err)||''}`);
+    else message=lfT(`${actionLabel}失败：${spApiError(err)||'请求失败'}`,`${actionLabel} failed: ${spApiError(err)||'Request failed'}`);
     spSetTimelineNotice(message,'error');
     renderSchedulePlanTimeline();
     if(spIsRevisionConflict(err))void spLoadTimeline({silent:true});

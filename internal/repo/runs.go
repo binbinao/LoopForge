@@ -1583,9 +1583,11 @@ func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) err
 func (r *RunsRepo) ParkRunForApproval(run domain.Run, clearPause bool) (bool, error) {
 	now := time.Now().UTC()
 	updates := map[string]any{
-		"status":     "waiting",
-		"revision":   gorm.Expr("revision + 1"),
-		"updated_at": now,
+		"status":            "waiting",
+		"revision":          gorm.Expr("revision + 1"),
+		"updated_at":        now,
+		"owner_instance_id": "",
+		"lease_until":       nil,
 	}
 	if clearPause {
 		updates["pause_requested"] = false
