@@ -1,6 +1,7 @@
 name: e2e
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main, master]
@@ -21,6 +22,10 @@ jobs:
     name: e2e (${{ matrix.os }}, python ${{ matrix.python-version }}, node ${{ matrix.node-version }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    # Hosted macOS jobs can be cancelled before starting when GitHub's Mac pool
+    # is saturated, failing the required check without running any code. Run
+    # macOS e2e manually through workflow_dispatch until capacity is reliable.
+    if: ${{ github.event_name == 'workflow_dispatch' || matrix.os != 'macos-15-intel' }}
     strategy:
       fail-fast: false
       matrix:
